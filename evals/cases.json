@@ -1,0 +1,23 @@
+[
+  {
+    "id": "player-search-top3",
+    "input": "在 GitHub 查找播放器相关的开源项目，给我排名前 3 个的基本信息",
+    "expect_tools": ["github_browser_search"],
+    "expect_keywords": ["Stars"]
+  },
+  {
+    "id": "player-search-and-report",
+    "input": "搜索 GitHub 上 music player 相关开源项目，取前 3 个，并生成 Markdown 报告",
+    "expect_tools": ["github_browser_search", "generate_markdown_report"],
+    "expect_keywords": ["报告"]
+  },
+  {
+    "id": "player-enriched-report",
+    "input": "在 GitHub 查找播放器相关的开源项目，取前 2 个，逐个访问项目主页，汇总每个项目的应用场景、核心亮点、解决的难点、项目架构和使用的框架或技术，生成详细报告",
+    "expect_tools": ["github_browser_search", "enrich_repository_details", "generate_markdown_report"],
+    "expect_artifacts": {
+      "details_json": true,
+      "report_keywords": ["#### 汇总介绍", "**应用场景**", "**使用的框架或技术**"]
+    }
+  }
+]

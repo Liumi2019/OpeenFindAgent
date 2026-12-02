@@ -1,0 +1,81 @@
+import os
+import time
+from pathlib import Path
+
+import env_setup
+
+# 所有入口最先导入 config，确保在加载网络库之前完成代理环境初始化。
+env_setup.apply()
+
+ROOT = Path(__file__).resolve().parent
+OUTPUT_DIR = ROOT / "output"
+CHECKPOINT_DB = OUTPUT_DIR / "checkpoints.sqlite"
+
+# V4：系统提示词由 agent/prompts.py 组装。
+# AGENT.md 是用户可选的补充提示词，固定放在项目根；上限为硬性限制，不提供环境变量覆盖。
+AGENT_MD_PATH = ROOT / "AGENT.md"
+AGENT_MD_MAX_CHARS = 500
+AGENT_MD_MAX_BYTES = 2048
+# V4 起 SKILL.md 不再自动注入 system prompt，仅作领域知识参考。
+SKILL_PATH = ROOT / "skills" / "github-finder" / "SKILL.md"
+
+OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+AGENT_MODEL = os.environ.get("AGENT_MODEL", "qwen3.5:9b")
+MAX_STEPS = int(os.environ.get("AGENT_MAX_STEPS", "25"))
+
+# V2：项目主页详情、五维度汇总与下载的可调参数（环境变量可覆盖）。
+DETAIL_MAX_CHARS = int(os.environ.get("AGENT_DETAIL_MAX_CHARS", "12000"))      # README 正文截断长度
+DETAIL_PAGE_TIMEOUT = int(os.environ.get("AGENT_DETAIL_PAGE_TIMEOUT", "30"))   # 单个主页加载超时（秒）
+CLONE_TIMEOUT = int(os.environ.get("AGENT_CLONE_TIMEOUT", "180"))              # git clone 总超时（秒）
+CLONE_SLOW_THRESHOLD = int(os.environ.get("AGENT_CLONE_SLOW_THRESHOLD", "30"))  # 判定网络过慢的耗时阈值（秒）
+GIT_PROXY = os.environ.get("AGENT_GIT_PROXY", "")                              # 显式代理；留空则用系统原代理
+
+# V2.1：浏览器访问稳定性（应对 GitHub 异常访问/限流与本机网络波动）。
+SEARCH_GOTO_TIMEOUT = int(os.environ.get("AGENT_SEARCH_GOTO_TIMEOUT", "60"))      # 搜索页导航超时（秒）
+SEARCH_RESULT_TIMEOUT = int(os.environ.get("AGENT_SEARCH_RESULT_TIMEOUT", "30"))  # 结果列表等待超时（秒）
+SEARCH_MAX_RETRIES = int(os.environ.get("AGENT_SEARCH_MAX_RETRIES", "3"))         # 网络类错误的额外重试次数（V5 起默认 3）
+SEARCH_RETRY_DELAY = int(os.environ.get("AGENT_SEARCH_RETRY_DELAY", "8"))         # 退避基准（秒）
+DETAIL_DELAY = float(os.environ.get("AGENT_DETAIL_DELAY", "1.5"))                 # 项目主页之间的访问间隔（秒）
+CHROME_PROFILE_DIR = os.environ.get("AGENT_CHROME_PROFILE_DIR", "")               # 可选：持久化 Chrome 目录，复用登录态
+SEARCH_MODE = os.environ.get("AGENT_SEARCH_MODE", "ui").strip().lower()            # ui：站内搜索框交互；url：直接打开搜索 URL
+UI_TYPE_DELAY = float(os.environ.get("AGENT_UI_TYPE_DELAY", "0.05"))              # 模拟逐字输入的间隔（秒）
+UI_SETTLE_DELAY = float(os.environ.get("AGENT_UI_SETTLE_DELAY", "2.5"))            # 首页搜索按钮前端水合等待（秒）
+
+# V5：决策层配置。以下约束全部由代码强制执行，提示词不承载（见 需求文档/V5/提示词与职责重构.md）。
+# 优先级总序：代码硬约束 > AGENT.md（用户表达层）> 内置核心提示词（表达层）。
+
+def _env_paths(name: str) -> list[Path]:
+    """解析环境变量中的分号分隔路径列表（展开 ~，resolve 交给校验方）。"""
+    raw = os.environ.get(name, "")
+    return [Path(p).expanduser() for p in raw.split(";") if p.strip()]
+
+# 路径白名单：工具只允许读写这些目录内的文件。AGENT_PATH_WHITELIST 可追加（分号分隔）。
+PATH_WHITELIST: list[Path] = [OUTPUT_DIR, *_env_paths("AGENT_PATH_WHITELIST")]
+
+# 下载确认模式：confirm=需要用户确认（工具收 confirmed=true 才执行）；auto=目标在
+# DOWNLOAD_AUTO_DIRS 白名单内直接执行，否则仍需确认。AGENT.md 等提示词内容不可解除。
+DOWNLOAD_CONFIRM_MODE = os.environ.get("AGENT_DOWNLOAD_CONFIRM_MODE", "confirm").strip().lower()
+DOWNLOAD_AUTO_DIRS: list[Path] = _env_paths("AGENT_DOWNLOAD_AUTO_DIRS")
+
+# 输出阈值（用户可用环境变量调整，代码测量/触发，提示词不写数值）。
+ANSWER_MAX_CHARS = int(os.environ.get("AGENT_ANSWER_MAX_CHARS", "300"))            # 最终回答字数上限（超限交用户确认是否输出）
+BULK_VISIT_WARN_THRESHOLD = int(os.environ.get("AGENT_BULK_VISIT_WARN_THRESHOLD", "10"))  # 搜索结果数超过该值时附耗时/限流 warning
+
+
+def create_session_dir(once: bool = False) -> Path:
+    """一次对话创建独立目录：output/<对话开始时间>[_once]/{temp,report}。"""
+    OUTPUT_DIR.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    suffix = 1
+    while True:
+        # 同秒冲突把序号加在时间戳之后，保证 _once 始终位于目录名末尾。
+        name = f"{stamp}-{suffix}" if suffix > 1 else stamp
+        if once:
+            name += "_once"
+        session_dir = OUTPUT_DIR / name
+        if not session_dir.exists():
+            break
+        suffix += 1
+    (session_dir / "temp").mkdir(parents=True)
+    (session_dir / "report").mkdir()
+    return session_dir

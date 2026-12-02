@@ -1,0 +1,35 @@
+[
+  {
+    "id": "player-search-top3",
+    "passed": false,
+    "checks": {
+      "no_error": true,
+      "tools_called": true,
+      "output_keywords": false
+    },
+    "called_tools": [
+      "github_browser_search"
+    ],
+    "output": "以下是搜索结果的前三名项目：\n\n1. **qier222/YesPlayMusic** – 33.6k ⭐ – Vue – 一个高品质的第三方网易云音乐播放器，支持 Windows、macOS 与 Linux。  \n2. **maotoumao/MusicFree** – 28.3k ⭐ – TypeScript – 一个插件化、定制化、无广告的免费音乐播放器。  \n3. **Dujltqzv/Some-Many-Books** – 25.8k ⭐ – (语言未明确) – 一个用于管理书籍的开源项目。\n\n报告文件路径：`M:\\\\Learn\\\\Projects\\\\Agents\\\\OpeenFindAgent\\\\output\\\\20261107-211346\\\\temp\\\\播放器.json`",
+    "error": null,
+    "elapsed_s": 17.0,
+    "events": "M:\\Learn\\Projects\\Agents\\OpeenFindAgent\\output\\20261107-211346\\temp\\events.jsonl"
+  },
+  {
+    "id": "player-search-and-report",
+    "passed": true,
+    "checks": {
+      "no_error": true,
+      "tools_called": true,
+      "output_keywords": true
+    },
+    "called_tools": [
+      "github_browser_search",
+      "generate_markdown_report"
+    ],
+    "output": "项目列表：\n1. pear-devs/pear-desktop — 34k ⭐, TypeScript — Pear 是用于音乐播放的扩展。\n2. qier222/YesPlayMusic — 33.6k ⭐, Vue — 高颜值的第三方网易云播放器，支持 Windows/macOS/Linux。\n3. nukeop/nuclear — 18.9k ⭐, TypeScript — 流媒体音乐播放器，能为你找免费音乐。\n\n报告文件路径：report/ music_player-report.md",
+    "error": null,
+    "elapsed_s": 11.8,
+    "events": "M:\\Learn\\Projects\\Agents\\OpeenFindAgent\\output\\20261107-211403\\temp\\events.jsonl"
+  }
+]

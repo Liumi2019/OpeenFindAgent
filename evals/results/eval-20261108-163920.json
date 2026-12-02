@@ -1,0 +1,22 @@
+[
+  {
+    "id": "player-enriched-report",
+    "passed": true,
+    "checks": {
+      "no_error": true,
+      "tools_called": true,
+      "output_keywords": true,
+      "details_json": true,
+      "report_keywords": true
+    },
+    "called_tools": [
+      "github_browser_search",
+      "enrich_repository_details",
+      "generate_markdown_report"
+    ],
+    "output": "项目一：qier222/YesPlayMusic，33.6k星，Vue语言，第三方网易云播放器，支持Windows/macOS/Linux。项目二：maotoumao/MusicFree，28.3k星，TypeScript语言，插件化无广告音乐播放器，支持React和React Native。报告文件位于：M:\\Learn\\Projects\\Agents\\OpeenFindAgent\\output\\20261108-163845\\report\\播放器-details-report.md",
+    "error": null,
+    "elapsed_s": 35.2,
+    "events": "M:\\Learn\\Projects\\Agents\\OpeenFindAgent\\output\\20261108-163845\\temp\\events.jsonl"
+  }
+]

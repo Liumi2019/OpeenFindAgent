@@ -1,0 +1,18 @@
+[
+  {
+    "id": "player-search-top3",
+    "passed": false,
+    "checks": {
+      "no_error": true,
+      "tools_called": true,
+      "output_keywords": false
+    },
+    "called_tools": [
+      "github_browser_search"
+    ],
+    "output": "",
+    "error": null,
+    "elapsed_s": 16.8,
+    "events": "M:\\Learn\\Projects\\Agents\\OpeenFindAgent\\output\\20261107-211450\\temp\\events.jsonl"
+  }
+]

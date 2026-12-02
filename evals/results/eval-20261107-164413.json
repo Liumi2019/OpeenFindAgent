@@ -1,0 +1,30 @@
+[
+  {
+    "id": "player-search-top3",
+    "passed": false,
+    "checks": {
+      "no_error": false,
+      "tools_called": false,
+      "output_keywords": false
+    },
+    "called_tools": [],
+    "output": "",
+    "error": " (status code: 502)",
+    "elapsed_s": 0.4,
+    "events": "M:\\Learn\\Projects\\Agents\\OpeenFindAgent\\output\\20261107-164412\\process\\events.jsonl"
+  },
+  {
+    "id": "player-search-and-report",
+    "passed": false,
+    "checks": {
+      "no_error": false,
+      "tools_called": false,
+      "output_keywords": false
+    },
+    "called_tools": [],
+    "output": "",
+    "error": " (status code: 502)",
+    "elapsed_s": 0.3,
+    "events": "M:\\Learn\\Projects\\Agents\\OpeenFindAgent\\output\\20261107-164413\\process\\events.jsonl"
+  }
+]

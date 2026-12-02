@@ -1,0 +1,35 @@
+[
+  {
+    "id": "player-search-top3",
+    "passed": true,
+    "checks": {
+      "no_error": true,
+      "tools_called": true,
+      "output_keywords": true
+    },
+    "called_tools": [
+      "github_browser_search"
+    ],
+    "output": "1. YesPlayMusic – 33.6k stars – 高颜值的第三方网易云播放器，支持 Windows / macOS / Linux  \n2. MusicFree – 28.3k stars – 插件化、定制化、无广告的免费音乐播放器  \n3. Some-Many-Books – 25.8k stars – ... 蛰齎俔旡徢鲼畃趈曪柹鐍業瘚栺畨猀叄渵娕拁溳咢搂炫聫杵绌艃偧籘漄糀鴈墟賛搷縹詹筞慦罰爡倿樯粃鷚黱餼蓍備屩垻缍襾駃垜峦踐龆扡镶峱琥痓勐疨醸媯蕛禾坹逅圏闦纇确枍櫙錍滛蹂潠檠噩殷...  \n\n文件路径：M:\\\\Learn\\\\Projects\\\\Agents\\\\OpeenFindAgent\\\\output\\\\20261107-164919\\\\process\\\\播放器.json",
+    "error": null,
+    "elapsed_s": 11.2,
+    "events": "M:\\Learn\\Projects\\Agents\\OpeenFindAgent\\output\\20261107-164919\\process\\events.jsonl"
+  },
+  {
+    "id": "player-search-and-report",
+    "passed": true,
+    "checks": {
+      "no_error": true,
+      "tools_called": true,
+      "output_keywords": true
+    },
+    "called_tools": [
+      "github_browser_search",
+      "generate_markdown_report"
+    ],
+    "output": "pear-devs/pear-desktop — 34k stars — TypeScript — “Pear 🍐 is extension for music player”  \nqier222/YesPlayMusic — 33.6k stars — Vue — “高清的第三方网易云播放器，支持 Windows / macOS / Linux”  \nnukeop/nuclear — 18.9k stars — TypeScript — “Streaming music player that finds free music for you”  \n\n报告文件路径：summary/music_player-report.md",
+    "error": null,
+    "elapsed_s": 8.6,
+    "events": "M:\\Learn\\Projects\\Agents\\OpeenFindAgent\\output\\20261107-164930\\process\\events.jsonl"
+  }
+]

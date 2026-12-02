@@ -1,0 +1,22 @@
+[
+  {
+    "id": "player-enriched-report",
+    "passed": false,
+    "checks": {
+      "no_error": true,
+      "tools_called": false,
+      "output_keywords": true,
+      "details_json": true,
+      "report_keywords": false
+    },
+    "called_tools": [
+      "github_browser_search",
+      "github_browser_search",
+      "enrich_repository_details"
+    ],
+    "output": "The enrichment step encountered failures for both projects, preventing detailed analysis. However, here's the summary based on available data:\n\n**Project Summary: Playbackers Search Results**\n\n1. **qier222/YesPlayMusic**  \n   - Stars: 33.6k | Language: Vue.js  \n   - Description: High-quality third-party NetEase Cloud music player supporting Windows/macOS/Linux  \n   - Topics: electron, javascript, music, windows, macos  \n\n2. **maotoumao/MusicFree**  \n   - Stars: 28.3k | Language: TypeScript  \n   - Description: Pluginized, customizable, ad-free free music player  \n   - Topics: react, plugin, typescript, react-native, music-player  \n\n⚠️ **Note**: Detailed enrichment (application scenarios, architecture, etc.) could not be retrieved due to insufficient data fetch. Consider retrying the analysis later or refining the search terms. For full technical insights, please ensure stable network connectivity during subsequent runs.  \n\nReport generated at: `M:\\\\Learn\\\\Projects\\\\Agents\\\\OpeenFindAgent\\\\output\\\\20261108-170544\\\\temp\\\\播放器.json`",
+    "error": null,
+    "elapsed_s": 101.2,
+    "events": "M:\\Learn\\Projects\\Agents\\OpeenFindAgent\\output\\20261108-170544\\temp\\events.jsonl"
+  }
+]
