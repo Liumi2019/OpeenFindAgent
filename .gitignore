@@ -4,5 +4,5 @@ __pycache__/
 output/
 .env
 
-evals/fixtures/
+# 离线评测快照需要随仓库分发（evals/offline.py 依赖），结果文件不入库
 evals/results/

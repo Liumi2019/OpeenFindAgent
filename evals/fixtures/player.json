@@ -1,0 +1,48 @@
+{
+  "captured_at": "2026-12-02",
+  "keyword": "播放器",
+  "note": "离线评估 fixture：替代 Chrome 抓取与归纳子模型调用，主模型仍走真实 ollama。更新时同步 captured_at。",
+  "repositories": [
+    {
+      "rank": 1,
+      "name": "mpv-player/mpv",
+      "url": "https://github.com/mpv-player/mpv",
+      "stars": 27000,
+      "stars_display": "27k",
+      "description": "Command line video player",
+      "language": "C",
+      "topics": ["video-player", "ffmpeg"],
+      "updated": "2026-11-20",
+      "license": "GPL-2.0"
+    },
+    {
+      "rank": 2,
+      "name": "iina/iina",
+      "url": "https://github.com/iina/iina",
+      "stars": 38000,
+      "stars_display": "38k",
+      "description": "The modern video player for macOS",
+      "language": "Swift",
+      "topics": ["macos", "video-player"],
+      "updated": "2026-11-18",
+      "license": "GPL-3.0"
+    },
+    {
+      "rank": 3,
+      "name": "celluloid/celluloid",
+      "url": "https://github.com/celluloid/celluloid",
+      "stars": 1200,
+      "stars_display": "1.2k",
+      "description": "Simple GTK frontend for mpv",
+      "language": "Rust",
+      "topics": ["gtk", "mpv"],
+      "updated": "2026-10-30",
+      "license": "GPL-3.0"
+    }
+  ],
+  "readmes": {
+    "mpv-player/mpv": "mpv 是基于 ffmpeg 的命令行视频播放器，提供硬件解码、字幕渲染与脚本扩展能力。通过 Lua 与 JSON IPC 支持外部控制，常用于嵌入式播放与自动化场景。",
+    "iina/iina": "IINA 是面向 macOS 的视频播放器，使用 Swift 编写，界面基于原生 AppKit，播放核心复用 mpv。支持画中画、触摸栏控制与外挂字幕。",
+    "celluloid/celluloid": "Celluloid 是 mpv 的 GTK 前端，使用 Rust 重写，提供播放列表、截图与设置面板，依赖 mpv 库完成解码与渲染。"
+  }
+}
