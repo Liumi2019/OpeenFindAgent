@@ -79,15 +79,27 @@ class AgentHarness:
             "run_start", thread_id=thread_id, input=user_input, **self.prompt_meta
         )
         final = ""
+        turn = 0
+        pressure_logged = False
         try:
             for update in self.graph.stream(
                 {"messages": [HumanMessage(user_input)]}, run_config, stream_mode="updates"
             ):
+                turn += 1
                 for node, payload in update.items():
                     for msg in (payload or {}).get("messages", []):
                         self._log_message(node, msg)
                         if node == "agent" and isinstance(msg, AIMessage) and not msg.tool_calls:
                             final = msg.content if isinstance(msg.content, str) else str(msg.content)
+                if not pressure_logged:
+                    # V6：上下文预算只做记录（决策点 7），不改动用户可见行为。
+                    chars = self._context_chars(run_config)
+                    limit = config.AGENT_CONTEXT_WARN_CHARS
+                    if limit > 0 and chars > limit:
+                        self.events.emit(
+                            "context_pressure", messages_chars=chars, limit=limit, turn=turn
+                        )
+                        pressure_logged = True
         except GraphRecursionError:
             final = f"已达到最大步数限制（{self.max_steps}），任务中止。请缩小任务范围后重试。"
             self.events.emit("error", error="recursion_limit", max_steps=self.max_steps)
@@ -113,6 +125,15 @@ class AgentHarness:
 
         self.events.emit("run_end", output=final)
         return final
+
+    def _context_chars(self, run_config: dict) -> int:
+        """当前会话 messages 的累计字符数（用于上下文预算诊断）。"""
+        try:
+            state = self.graph.get_state(run_config)
+            messages = (getattr(state, "values", None) or {}).get("messages", [])
+        except Exception:
+            return 0
+        return sum(len(str(getattr(message, "content", ""))) for message in messages)
 
     def _log_message(self, node: str, msg) -> None:
         if isinstance(msg, AIMessage):

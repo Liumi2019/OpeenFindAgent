@@ -35,22 +35,27 @@ NETWORK_ERROR_HINTS = (
     "timed out", "timeout", "could not resolve", "connection", "failed to connect",
     "unable to access", "ssl", "proxy", "network", "early eof", "rpc failed",
 )
-PROXY_ADVICE = (
-    "网络较慢或连接失败，建议配置代理后重试，例如："
-    "git config --global http.proxy http://127.0.0.1:7890；"
-    "git config --global https.proxy http://127.0.0.1:7890；"
-    "或给下载工具传入 proxy 参数 / 设置环境变量 AGENT_GIT_PROXY。"
-    "本工具不会自动修改全局 git 配置。"
-)
+# V6 去指令化：不再返回「建议配置代理」这类祈使句，只报告事实与命中特征。
+PROXY_WARNING = "克隆耗时或失败，命中网络/代理类特征（本工具不修改全局 git 配置）"
+
+
+class SelectionError(ValueError):
+    """选择或目标路径不合法：携带错误码与机读事实，供工具层转成统一契约。"""
+
+    def __init__(self, code: str, message: str, facts: dict | None = None):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.facts = dict(facts or {})
 
 
 def parse_selection(selection: str, repos: list[dict]) -> list[dict]:
     """把「1,3」「mpv」「全部」解析为搜索结果中的项目（URL 不来自模型）。"""
     text = (selection or "").strip()
     if not text:
-        raise ValueError("请指定要下载的项目（序号、项目名，或逗号分隔的多个）")
+        raise SelectionError("INVALID_SELECTION", "未提供选择", {"selection": ""})
     if not repos:
-        raise ValueError("搜索结果为空，请先运行 github_browser_search")
+        raise SelectionError("EMPTY_SELECTION", "搜索结果中没有项目", {"available_count": 0})
     if text.lower() in ("all", "全部", "所有"):
         return list(repos)
 
@@ -76,13 +81,21 @@ def parse_selection(selection: str, repos: list[dict]) -> list[dict]:
                     match = repo
                     break
         if match is None:
-            raise ValueError(f"无法识别的选择：{token}（可用序号 1-{len(repos)} 或项目名）")
+            raise SelectionError(
+                "INVALID_SELECTION",
+                f"无法识别的选择：{token}",
+                {
+                    "selection": token,
+                    "valid_range": [1, len(repos)],
+                    "valid_names": [str(r.get("name", "")) for r in repos][:20],
+                },
+            )
         key = match.get("url")
         if key not in seen:
             seen.add(key)
             picked.append(match)
     if not picked:
-        raise ValueError("没有选中任何项目")
+        raise SelectionError("EMPTY_SELECTION", "没有选中任何项目", {"available_count": len(repos)})
     return picked
 
 
@@ -103,12 +116,14 @@ def _unique_name(name: str, used: set[str]) -> str:
 def _validate_target(target_dir: str) -> Path:
     """规范化下载位置：拒绝项目根及其祖先，避免把仓库铺进源码树。"""
     if not (target_dir or "").strip():
-        raise ValueError("请指定下载位置")
+        raise SelectionError("INVALID_SELECTION", "未提供下载位置", {"target_dir": ""})
     target = Path(target_dir).expanduser().resolve()
     if target == _ROOT or target in _ROOT.parents:
-        raise ValueError("下载位置不能是项目根目录或其上级目录")
+        raise SelectionError(
+            "PATH_NOT_ALLOWED", "下载位置是项目根目录或其上级目录", {"path": str(target)}
+        )
     if target.exists() and not target.is_dir():
-        raise ValueError("下载位置已存在且不是目录")
+        raise SelectionError("TARGET_NOT_DIR", "下载位置已存在且不是目录", {"path": str(target)})
     target.mkdir(parents=True, exist_ok=True)
     return target
 
@@ -158,22 +173,22 @@ def clone_selected(
     slow_threshold: int = 0,
     dry_run: bool = False,
 ) -> dict:
-    """执行 git clone --depth 1，返回结构化结果；超时/低速/网络错误附代理建议。"""
+    """执行 git clone --depth 1，返回结构化事实（items / warnings / error，不含祈使句）。"""
     timeout = timeout or config.CLONE_TIMEOUT
     slow_threshold = slow_threshold or config.CLONE_SLOW_THRESHOLD
     result = {
         "target_dir": "",
         "proxy": "",
         "selected": 0,
-        "results": [],
-        "advice": "",
-        "error": "",
+        "items": [],
+        "warnings": [],
+        "error": None,
     }
     try:
         picked = parse_selection(selection, repos)
         target = _validate_target(target_dir)
-    except ValueError as exc:
-        result["error"] = str(exc)
+    except SelectionError as exc:
+        result["error"] = {"code": exc.code, "message": exc.message, "facts": exc.facts}
         return result
 
     env, proxy_label = _build_env(proxy)
@@ -181,7 +196,7 @@ def clone_selected(
     result["proxy"] = proxy_label
     result["selected"] = len(picked)
     used = set()
-    advice_needed = False
+    proxy_suspected = False
 
     for repo in picked:
         url = str(repo.get("url") or "").strip()
@@ -198,17 +213,17 @@ def clone_selected(
         if not url.startswith("https://github.com/"):
             item["status"] = "skipped"
             item["detail"] = "项目链接不是 GitHub 地址，已跳过"
-            result["results"].append(item)
+            result["items"].append(item)
             continue
         if clone_to.exists() and any(clone_to.iterdir()):
             item["status"] = "skipped"
             item["detail"] = "目标目录已存在且非空，拒绝覆盖"
-            result["results"].append(item)
+            result["items"].append(item)
             continue
         if dry_run:
-            item["status"] = "dry-run"
+            item["status"] = "plan"
             item["detail"] = "仅校验：选择、URL、目标路径与代理环境有效，未执行 git clone"
-            result["results"].append(item)
+            result["items"].append(item)
             continue
 
         started = time.monotonic()
@@ -226,18 +241,18 @@ def clone_selected(
             _cleanup(clone_to)
             item["status"] = "timeout"
             item["detail"] = f"git clone 超过 {timeout} 秒，已中止并清理半成品"
-            advice_needed = True
-            result["results"].append(item)
+            proxy_suspected = True
+            result["items"].append(item)
             continue
         except FileNotFoundError:
             item["status"] = "failed"
-            item["detail"] = "未找到 git 命令，请先安装 Git 并确保其在 PATH 中"
-            result["results"].append(item)
+            item["detail"] = "未找到 git 命令（PATH 中无 git）"
+            result["items"].append(item)
             break
         except OSError as exc:
             item["status"] = "failed"
             item["detail"] = f"无法启动 git：{exc}"[:300]
-            result["results"].append(item)
+            result["items"].append(item)
             continue
 
         elapsed = round(time.monotonic() - started, 1)
@@ -248,7 +263,7 @@ def clone_selected(
             if elapsed > slow_threshold:
                 item["slow"] = True
                 item["detail"] += f"（耗时 {elapsed}s，超过 {slow_threshold}s 阈值）"
-                advice_needed = True
+                proxy_suspected = True
         else:
             _cleanup(clone_to)
             stderr = (completed.stderr or completed.stdout or "").strip()
@@ -256,11 +271,17 @@ def clone_selected(
             item["status"] = "failed"
             item["detail"] = "；".join(key_lines)[:300] or f"git 退出码 {completed.returncode}"
             if any(hint in stderr.lower() for hint in NETWORK_ERROR_HINTS):
-                advice_needed = True
-        result["results"].append(item)
+                proxy_suspected = True
+        result["items"].append(item)
 
-    if advice_needed:
-        result["advice"] = PROXY_ADVICE
+    if proxy_suspected:
+        result["warnings"].append(
+            {
+                "code": "PROXY_SUSPECTED",
+                "message": PROXY_WARNING,
+                "facts": {"elapsed_s": result["items"][-1].get("elapsed_s", 0) if result["items"] else 0},
+            }
+        )
     return result
 
 

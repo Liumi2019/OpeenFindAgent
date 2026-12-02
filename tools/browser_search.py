@@ -19,6 +19,7 @@ if str(_ROOT) not in sys.path:
 import config  # noqa: E402  须早于第三方库：config 导入时完成代理环境初始化
 from tools.browser_access import (  # noqa: E402
     GITHUB_HOME,
+    BrowserTimeout,
     GitHubAccessBlocked,
     GitHubGatewayError,
     chrome_page,
@@ -213,10 +214,9 @@ def search_github(
         except PlaywrightTimeout as exc:
             # 结果列表没出现时再查一次拦截页，避免把限流误报成普通网络超时。
             ensure_not_blocked(page)
-            raise RuntimeError(
-                f"GitHub 搜索结果未出现（等待 {config.SEARCH_RESULT_TIMEOUT}s 超时）。"
-                "可能原因：本机代理/网络不稳定，或 GitHub 临时限流（页面未显示明确拦截提示）。"
-                "建议检查代理、等待数分钟后重试，或减少一次检索的项目数量；不要连续重试。"
+            raise BrowserTimeout(
+                f"GitHub 搜索结果未出现（等待 {config.SEARCH_RESULT_TIMEOUT}s 超时，页面无明确拦截提示）",
+                facts={"stage": "results", "elapsed_s": config.SEARCH_RESULT_TIMEOUT},
             ) from exc
         items = page.locator(RESULT_SELECTOR)
         results = []

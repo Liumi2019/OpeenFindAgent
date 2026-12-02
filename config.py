@@ -21,6 +21,10 @@ SKILL_PATH = ROOT / "skills" / "github-finder" / "SKILL.md"
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 AGENT_MODEL = os.environ.get("AGENT_MODEL", "qwen3.5:9b")
+# think 通道策略：true=保留并存入 additional_kwargs（默认；实测 qwen3.5:9b 的回答会落进
+# thinking 通道，默认 None 会被 langchain_ollama 丢弃导致空回答，false 则模型不再调用工具）；
+# default=交给模型默认行为；false=关闭（仅适用于不依赖工具链的场景）。
+MODEL_REASONING = os.environ.get("AGENT_MODEL_REASONING", "true").strip().lower()
 MAX_STEPS = int(os.environ.get("AGENT_MAX_STEPS", "25"))
 
 # V2：项目主页详情、五维度汇总与下载的可调参数（环境变量可覆盖）。
@@ -60,6 +64,10 @@ DOWNLOAD_AUTO_DIRS: list[Path] = _env_paths("AGENT_DOWNLOAD_AUTO_DIRS")
 # 输出阈值（用户可用环境变量调整，代码测量/触发，提示词不写数值）。
 ANSWER_MAX_CHARS = int(os.environ.get("AGENT_ANSWER_MAX_CHARS", "300"))            # 最终回答字数上限（超限交用户确认是否输出）
 BULK_VISIT_WARN_THRESHOLD = int(os.environ.get("AGENT_BULK_VISIT_WARN_THRESHOLD", "10"))  # 搜索结果数超过该值时附耗时/限流 warning
+
+# V6 阶段 3：上下文预算与工具返回体积（仅代码测量，提示词不承载）。
+AGENT_CONTEXT_WARN_CHARS = int(os.environ.get("AGENT_CONTEXT_WARN_CHARS", "60000"))  # messages 累计字符超此值记 context_pressure 事件（0=关闭）
+TOOL_RESULT_MAX_CHARS = int(os.environ.get("AGENT_TOOL_RESULT_MAX_CHARS", "8000"))   # 单个工具返回体上限，超出裁剪明细列表并标记 truncated
 
 
 def create_session_dir(once: bool = False) -> Path:

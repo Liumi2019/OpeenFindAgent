@@ -10,6 +10,8 @@ import re
 import sys
 from datetime import datetime, timezone
 
+from agent.prompts import NOT_FOUND_TEXT
+
 ANALYSIS_SECTIONS = (
     ("应用场景", "应用场景"),
     ("核心亮点", "核心亮点"),
@@ -17,7 +19,7 @@ ANALYSIS_SECTIONS = (
     ("项目架构", "项目架构"),
     ("框架与技术", "使用的框架或技术"),
 )
-NOT_FOUND = "未在页面中找到"
+NOT_FOUND = NOT_FOUND_TEXT
 
 
 def _inline(value) -> str:

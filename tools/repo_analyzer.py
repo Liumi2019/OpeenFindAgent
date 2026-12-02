@@ -22,17 +22,12 @@ import config  # noqa: E402  须早于第三方库：config 导入时完成代�
 from langchain_core.messages import HumanMessage, SystemMessage  # noqa: E402
 
 FIELDS = ("应用场景", "核心亮点", "解决的难点", "项目架构", "框架与技术")
-NOT_FOUND = "未在页面中找到"
-MAX_FIELD_CHARS = 600
+# 提示词与「未找到」契约值统一由 agent/prompts.py 提供（V6 阶段 1）。
+from agent.prompts import ANALYZER_SYSTEM_PROMPT, NOT_FOUND_TEXT  # noqa: E402
 
-SYSTEM_PROMPT = (
-    "你是开源项目技术调研助手。只能依据用户提供的项目主页文本作答，严禁凭记忆或推测补充任何信息。\n"
-    "请用简体中文输出一个严格的 JSON 对象，包含且仅包含以下 5 个键：\n"
-    "应用场景、核心亮点、解决的难点、项目架构、框架与技术。\n"
-    "每个键的值为一段简短中文文字（不超过 200 字）。\n"
-    "若某项在给定文本中没有明确依据，该键的值必须写「未在页面中找到」，不得编造。\n"
-    "不要输出 JSON 之外的任何文字，不要使用 Markdown 代码围栏。"
-)
+NOT_FOUND = NOT_FOUND_TEXT
+SYSTEM_PROMPT = ANALYZER_SYSTEM_PROMPT
+MAX_FIELD_CHARS = 600
 
 
 def _build_context(readme_excerpt: str, meta: dict) -> str:

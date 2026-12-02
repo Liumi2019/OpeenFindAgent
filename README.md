@@ -12,12 +12,13 @@ env_setup.py             进程环境初始化（禁用本机代理、统一 no_
 agent/
   model.py               模型适配层（ChatOllama，可换后端）
   state.py               AgentState（消息状态）
-  prompts.py             V4 系统提示词：内置核心 + AGENT.md 校验与拼接
-  graph.py               LangGraph 状态图：agent ↔ tools 循环，每轮注入系统提示词
+  prompts.py             V6 系统提示词：内置核心（含红线/数据信任）+ AGENT.md + 硬约束重申
+  graph.py               LangGraph 状态图：agent ↔ tools 循环，工具返回统一归一化为契约结构
   harness/
     runtime.py           运行时：会话级目录、recursion_limit、异常兜底
     events.py            结构化事件日志（output/<对话开始时间>/temp/events.jsonl）
 tools/
+  contract.py            V6 工具返回契约：统一结构、14 个错误码、祈使句检测、超体积裁剪
   github_tools.py        工具注册层（@tool，ALL_TOOLS 白名单即权限边界）
   browser_access.py      Chrome 会话、异常访问/限流识别、网络退避重试（两个浏览器工具共用）
   browser_search.py      控制 Chrome 走站内搜索框交互（首页 → 输入 → 提交 → Stars 排序），可回退直接 URL
@@ -27,7 +28,10 @@ tools/
   make_report.py         搜索结果/详情 JSON → Markdown 报告（含五维度，无详情时退回 V1 版式）
 skills/github-finder/    领域工作流知识（SKILL.md，V4 起不再自动注入，仅作人工参考）
 AGENT.md                 可选：用户自定义提示词（项目根，存在即加载，≤500 字）
+tests/                   离线门禁：提示词快照、工具返回契约、体积/预算、链路冒烟（pytest）
+scripts/check.ps1        一键门禁：pytest + 离线行为评估（模型未启动时 exit 2）
 evals/                   评估 harness：cases.json 回归用例 + run_eval.py 运行器，结果在 evals/results/
+evals/fixtures/          离线 fixture：替代 Chrome 抓取与归纳子模型，保证用例可重复
 output/                  运行产物，一次对话一个独立目录：
   ├── <对话开始时间>/     如 20261107-121722/；--once 为 20261107-121722_once/
   │   ├── temp/           过程文件：搜索结果 JSON、详情 JSON、events.jsonl 决策链日志
@@ -43,7 +47,7 @@ python -m venv .venv
 .venv/Scripts/python.exe -m pip install -r requirements.txt
 ```
 
-前置条件：本机已安装 Google Chrome 与 Git（`git` 需在 PATH 中）；本地 ollama 服务运行在 `http://localhost:11434`，默认模型 `lfm2.5:8b`（需支持 tools 能力）。V2 未引入新的第三方依赖。
+前置条件：本机已安装 Google Chrome 与 Git（`git` 需在 PATH 中）；本地 ollama 服务运行在 `http://localhost:11434`，默认模型 `qwen3.5:9b`（需支持 tools 能力）。开发依赖（pytest）见 `requirements-dev.txt`。
 
 注意：本机存在网络代理时，本地 ollama 会无法访问；`env_setup.py` 在 `config.py` 导入时统一清空代理并写入 `no_proxy` 白名单（同时消除 `NO_PROXY` 中的 IPv6 条目——httpx 0.28 无法解析它们，否则 import ollama 即崩溃）。各入口须把 `import config` 放在第三方库之前，无需再手动设置代理变量。
 
@@ -51,8 +55,12 @@ python -m venv .venv
 
 ```bash
 # 交互模式（/exit 退出，/new 新会话并新建输出目录；相同 --thread 共享记忆，SQLite 持久化）
-# 交互命令：/prompt show 查看当前系统提示词，/prompt reload 重新加载 AGENT.md
+# 交互命令：/prompt show 查看当前系统提示词；AGENT.md 修改后需 /new 或重启进程生效（不再支持热加载）
 .venv/Scripts/python.exe main.py
+
+# 离线门禁（无需 Chrome / GitHub；需本地 ollama 才有行为评估）
+.venv/Scripts/python.exe -m pytest -q
+powershell -ExecutionPolicy Bypass -File scripts/check.ps1
 
 # 只使用内置核心提示词，忽略项目根的 AGENT.md（复现与排查用）
 .venv/Scripts/python.exe main.py --no-agent-md
@@ -87,7 +95,8 @@ V2 的 `git clone` 由子进程执行，会继承被清空的代理变量；`env
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `AGENT_MODEL` | `lfm2.5:8b` | 默认模型 |
+| `AGENT_MODEL` | `qwen3.5:9b` | 默认模型 |
+| `AGENT_MODEL_REASONING` | `true` | think 通道策略：`true` 保留 reasoning 并在正文为空时回退；`default` 交模型默认；`false` 关闭（thinking 模型会丢弃回答，通常不应改） |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | ollama 服务地址 |
 | `AGENT_MAX_STEPS` | `25` | 单次任务图执行步数上限 |
 | `AGENT_DETAIL_MAX_CHARS` | `12000` | 单个项目 README 正文截断长度 |
@@ -97,30 +106,36 @@ V2 的 `git clone` 由子进程执行，会继承被清空的代理变量；`env
 | `AGENT_GIT_PROXY` | 空 | 显式代理；留空则恢复系统原代理 |
 | `AGENT_SEARCH_GOTO_TIMEOUT` | `60` | 搜索页导航超时（秒） |
 | `AGENT_SEARCH_RESULT_TIMEOUT` | `30` | 搜索结果列表等待超时（秒） |
-| `AGENT_SEARCH_MAX_RETRIES` | `2` | 仅网络类临时故障的额外退避重试次数 |
+| `AGENT_SEARCH_MAX_RETRIES` | `3` | 仅网络类临时故障的额外退避重试次数 |
 | `AGENT_SEARCH_RETRY_DELAY` | `8` | 退避基准秒数（第 n 次等待 n×基准） |
 | `AGENT_DETAIL_DELAY` | `1.5` | 逐个访问项目主页之间的间隔（秒） |
 | `AGENT_CHROME_PROFILE_DIR` | 空 | 持久化 Chrome 用户目录，用于复用 GitHub 登录态 |
 | `AGENT_SEARCH_MODE` | `ui` | `ui` 走站内搜索框交互；`url` 直接打开搜索 URL（V1 方式） |
 | `AGENT_UI_TYPE_DELAY` | `0.05` | 搜索框逐字输入的间隔（秒） |
 | `AGENT_UI_SETTLE_DELAY` | `2.5` | 首页搜索按钮前端水合等待（秒） |
+| `AGENT_CONTEXT_WARN_CHARS` | `60000` | messages 累计字符超此值时记录 `context_pressure` 事件（仅记录，不提示用户；0=关闭） |
+| `AGENT_TOOL_RESULT_MAX_CHARS` | `8000` | 单个工具返回体上限，超出裁剪明细列表并标记 `facts.truncated` |
 
 # 扩展方式
 
-- 用户自定义提示词：项目根新增 `AGENT.md`（≤500 字、≤2048 字节），启动自动叠加在内置核心之后；`/prompt reload` 热加载，`--no-agent-md` 禁用
-- 新工具：在 `tools/` 实现函数，于 `github_tools.py` 加 `@tool` 并注册进 `ALL_TOOLS`；工具的使用规则写进 docstring，随工具一起下发
-- 新领域流程：新增 `skills/<name>/SKILL.md`（V4 起不再自动注入 system prompt，需要时由人工参考或代码按需引用）
-- 新回归用例：追加到 `evals/cases.json`
+- 用户自定义提示词：项目根新增 `AGENT.md`（≤500 字、≤2048 字节），启动与 `/new` 时加载；不支持热加载，`--no-agent-md` 禁用
+- 新工具：在 `tools/` 实现函数，于 `github_tools.py` 加 `@tool` 并注册进 `ALL_TOOLS`；返回值必须走 `tools/contract.py`（统一结构、错误码、压缩），使用规则写进 docstring
+- 新领域流程：新增 `skills/<name>/SKILL.md`（V4 起不再自动注入 system prompt；V6 起返回值不含指令，SKILL.md 仅作人工参考）
+- 新回归用例：追加到 `evals/cases.json`（支持 `expect_sections` / `expect_language` / `expect_no_fabrication` / `expect_no_duplicate_tools` / `forbid_tools`）
 - 新入口：最先 `import config`，确保代理初始化早于第三方库
 - 一次对话的完整决策链（模型响应、工具调用、错误）见 `output/<对话开始时间>/temp/events.jsonl`，报告见同级 `report/`；`/new` 开启新会话或 `--once` 会生成新目录（`--once` 名称带 `_once` 后缀），相同 `--thread` 跨进程仅共享对话记忆，不复用输出目录
 
-# V4 系统提示词
+# V6 系统提示词与工具契约
+
+## 提示词组装
 
 每次模型调用前组装，顺序固定：
 
-1. 内置核心（`agent/prompts.py`）：范围、真实性、工具纪律、对话、输出五组共 16 条；
-2. `AGENT.md`（可选，项目根）：用户自定义补充，只能写格式、风格、输出字段与领域术语，冲突时以内置核心为准；
+1. 内置核心（`agent/prompts.py`）：红线、数据信任、工具、对话、输出五组，约 930 字符（上限 1200）；
+2. `AGENT.md`（可选，项目根）：只能影响表达格式、措辞、字段与术语；代码硬约束与红线不受影响；
 3. 硬约束重申（代码固定追加，用户不可移除）。
+
+优先级：**代码硬约束（白名单/确认/阈值）> 红线（真实性、数据信任、简体中文）> AGENT.md > 核心其余表达层**。
 
 `AGENT.md` 的硬性限制（`config.py` 常量，不提供环境变量覆盖）：
 
@@ -131,7 +146,41 @@ V2 的 `git clone` 由子进程执行，会继承被清空的代理变量；`env
 | 字节 | ≤ 2048（UTF-8，容忍 BOM） |
 | 超限处理 | 拒绝加载并报错，不截断；交互模式降级为内置核心，`--once` 退出码 1 |
 
-加载时机：启动读取一次；`/prompt reload` 重新校验并热替换状态图；`--no-agent-md` 完全禁用。每轮 `run_start` 事件记录 `agent_md_loaded`、`agent_md_chars`、`agent_md_sha8`，便于复盘提示词版本。
+加载时机：启动与 `/new` 时读取；`--no-agent-md` 完全禁用。每轮 `run_start` 事件记录提示词版本与指纹（`prompt_version`、`prompt_sha8`、`analyzer_prompt_sha8`）及 AGENT.md 的加载状态，便于复盘与 evals 归因。
+
+## 工具返回契约
+
+4 个工具统一返回同一结构（`tools/contract.py`）：
+
+```json
+{
+  "schema_version": 1,
+  "ok": true,
+  "status": "success | partial | failed | plan",
+  "tool": "github_browser_search",
+  "output_file": "…/temp/player.json",
+  "count": 3,
+  "error": {"code": "INVALID_SELECTION", "message": "…", "facts": {}},
+  "warnings": [],
+  "retryable": false,
+  "facts": {}
+}
+```
+
+- **返回值只承载事实**：不含「请 / 建议 / 下一步」等祈使句，使用规则写在 docstring，衔接由 `output_file` 等字段表达；
+- **14 个错误码**：`PATH_NOT_ALLOWED`、`PATH_CONFLICT`、`TARGET_NOT_DIR`、`INVALID_SELECTION`、`EMPTY_SELECTION`、`SOURCE_NOT_FOUND`、`SOURCE_NOT_SEARCH_JSON`、`ACCESS_BLOCKED`、`GATEWAY_ERROR`、`TIMEOUT`、`NETWORK_ERROR`、`CLONE_FAILED`、`ANALYZER_FAILED`、`UNKNOWN`；
+- **超体积自动裁剪**：返回体超过 `AGENT_TOOL_RESULT_MAX_CHARS` 时裁剪明细列表并置 `facts.truncated=true`，`output_file` 与计数始终保留；
+- **兜底归一化**：`ToolNode` 输出若不符合契约（含未捕获异常），在 `agent/graph.py` 内统一转成 `UNKNOWN` 结果。
+
+## 门禁
+
+| 层 | 内容 | 命令 |
+| --- | --- | --- |
+| 静态 | 提示词快照/红线/信任分级、契约结构、祈使句扫描、体积与预算 | `python -m pytest -q` |
+| 离线行为 | fixture 替代 Chrome 与子模型，校验工具选择、四段结构、语言、反编造、重复调用 | `python -m evals.run_eval --offline` |
+| 联网冒烟 | 真实 Chrome + GitHub + 归纳子模型，每周一次 | `python -m evals.run_eval` |
+
+一键：`powershell -ExecutionPolicy Bypass -File scripts/check.ps1`（模型未启动时以 exit 2 说明跳过行为评估）。
 
 示例（复制到项目根 `AGENT.md`）：
 

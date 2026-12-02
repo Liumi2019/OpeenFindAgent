@@ -1,7 +1,6 @@
 """OpenFindAgent CLI 入口。"""
 
 import argparse
-import hashlib
 import sys
 import uuid
 
@@ -12,7 +11,13 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from agent.graph import build_graph
 from agent.harness.runtime import AgentHarness
 from agent.model import get_model
-from agent.prompts import AgentMdError, build_system_prompt, count_chars, load_agent_md
+from agent.prompts import (
+    AgentMdError,
+    build_system_prompt,
+    count_chars,
+    load_agent_md,
+    prompt_meta,
+)
 from tools.github_tools import ALL_TOOLS
 
 
@@ -29,17 +34,18 @@ def _prompt_from_agent_md(use_agent_md: bool) -> tuple[str, dict]:
             "agent_md_chars": 0,
             "agent_md_sha8": "",
             "agent_md_path": "",
-            "prompt_sha8": hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:8],
+            **prompt_meta(),
         }
         return prompt, meta
     info = load_agent_md()
-    prompt = build_system_prompt(info.text if info.loaded else "")
+    text = info.text if info.loaded else ""
+    prompt = build_system_prompt(text)
     meta = {
         "agent_md_loaded": info.loaded,
         "agent_md_chars": info.chars,
         "agent_md_sha8": info.sha8,
         "agent_md_path": str(info.path) if info.loaded else "",
-        "prompt_sha8": hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:8],
+        **prompt_meta(text),
     }
     return prompt, meta
 

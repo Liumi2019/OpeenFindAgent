@@ -45,11 +45,6 @@ RETRYABLE_HINTS = (
     "page.goto: timeout",
     "interrupted by another navigation",
 )
-BLOCK_ADVICE = (
-    "请勿立即重试。建议：① 等待数分钟后重试，或减少一次检索/调研的项目数量；"
-    "② 检查本机代理是否可用（连接超时多由代理引起）；"
-    "③ 在打开的 Chrome 窗口中登录 GitHub，并设置 AGENT_CHROME_PROFILE_DIR 复用登录态。"
-)
 # 代理/网关返回的 5xx 错误页不是 GitHub 限流，但同样要立即停止并转达，
 # 否则会被当成普通超时，白等 30s 后给出误导性的「可能限流」提示。
 GATEWAY_HINTS = (
@@ -59,18 +54,35 @@ GATEWAY_HINTS = (
     "gateway time-out",
     "the server didn't respond in time",
 )
-GATEWAY_ADVICE = (
-    "这是本机代理/网关未在超时内拿到响应，不是 GitHub 限流。"
-    "建议：① 检查代理与网络连通性；② 等待数分钟后重试；③ 不要连续重试以免叠加限流。"
-)
 
 
 class GitHubAccessBlocked(RuntimeError):
-    """GitHub 返回限流、异常访问或登录墙页面，不应继续自动重试。"""
+    """GitHub 返回限流、异常访问或登录墙页面；错误码与事实随异常传递（V6 去指令化）。"""
+
+    code = "ACCESS_BLOCKED"
+    retryable = False
+
+    def __init__(self, message: str, *, facts: dict | None = None):
+        super().__init__(message)
+        self.facts = dict(facts or {})
 
 
 class GitHubGatewayError(GitHubAccessBlocked):
-    """代理/网关返回 5xx 错误页；同样不应重试，但提示侧重检查代理。"""
+    """代理/网关返回 5xx 错误页；可重试一次，但事实中标注为网关问题而非限流。"""
+
+    code = "GATEWAY_ERROR"
+    retryable = True
+
+
+class BrowserTimeout(RuntimeError):
+    """页面导航或结果等待超时（网络/代理类，可重试）。"""
+
+    code = "TIMEOUT"
+    retryable = True
+
+    def __init__(self, message: str, *, facts: dict | None = None):
+        super().__init__(message)
+        self.facts = dict(facts or {})
 
 
 @contextmanager
@@ -121,9 +133,9 @@ def goto_with_retry(page, url: str, timeout_ms: int | None = None,
             last = exc
             if not _is_retryable(exc) or attempt >= retries:
                 if "page.goto:" in str(exc).lower():
-                    raise RuntimeError(
-                        f"无法打开 GitHub 页面（{str(exc)[:200]}）。"
-                        "请检查本机代理与网络，稍后重试；不要连续重试。"
+                    raise BrowserTimeout(
+                        f"打开 GitHub 页面超时（{str(exc)[:160]}）",
+                        facts={"stage": "goto", "url": url},
                     ) from exc
                 raise
             time.sleep(delay * (attempt + 1))
@@ -131,13 +143,14 @@ def goto_with_retry(page, url: str, timeout_ms: int | None = None,
 
 
 def ensure_not_blocked(page, response=None) -> None:
-    """检测网关 5xx / GitHub 限流 / 异常访问 / 登录墙；命中时抛出带可操作建议的异常。"""
+    """检测网关 5xx / GitHub 限流 / 异常访问 / 登录墙；命中时抛出带错误码与事实的异常。"""
     reason = ""
     status = getattr(response, "status", 0) or 0
     current_url = (getattr(page, "url", "") or "").lower()
     if status >= 500:
         raise GitHubGatewayError(
-            f"访问 GitHub 返回 HTTP {status}（网关/代理超时）。{GATEWAY_ADVICE}"
+            f"访问 GitHub 返回 HTTP {status}（网关或代理超时，非 GitHub 限流）",
+            facts={"status_code": status},
         )
     if status in (403, 429):
         reason = f"HTTP {status}"
@@ -160,11 +173,15 @@ def ensure_not_blocked(page, response=None) -> None:
             for hint in GATEWAY_HINTS:
                 if hint in text:
                     raise GitHubGatewayError(
-                        f"页面是网关错误页（「{hint}」）。{GATEWAY_ADVICE}"
+                        f"页面为网关错误页（{hint}），非 GitHub 限流",
+                        facts={"status_code": status, "hint": hint},
                     )
             for hint in BLOCK_HINTS:
                 if hint in text:
-                    reason = f"页面提示「{hint}」"
+                    reason = f"页面提示 {hint}"
                     break
     if reason:
-        raise GitHubAccessBlocked(f"GitHub 判定为异常访问或要求登录（{reason}）。{BLOCK_ADVICE}")
+        raise GitHubAccessBlocked(
+            f"GitHub 判定为异常访问或要求登录（{reason}）",
+            facts={"reason": reason, "status_code": status},
+        )
