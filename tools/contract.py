@@ -76,6 +76,66 @@ DATA_KEYS = frozenset(
 )
 
 
+class ToolError(Exception):
+    """工具内部的业务失败：携带错误码与机读事实。"""
+
+    def __init__(self, code: str, message: str, facts: dict | None = None):
+        if code not in ERROR_CODES:
+            raise ValueError(f"未登记的错误码：{code}")
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.facts = dict(facts or {})
+
+
+def fail_result(tool: str, exc: BaseException) -> dict:
+    """把工具层异常转成统一契约结果（含感知/选择类异常的错误码）。"""
+    code = getattr(exc, "code", "")
+    facts = dict(getattr(exc, "facts", {}) or {})
+    if code in ERROR_CODES:
+        return make_error(tool, code, str(exc)[:300], facts)
+    return make_error(
+        tool, "UNKNOWN", f"内部异常：{type(exc).__name__}", {"exception": type(exc).__name__}
+    )
+
+
+def read_json_source(path) -> dict:
+    """读取并解析上游产物 JSON；失败按契约错误码抛出。"""
+    from pathlib import Path
+
+    target = Path(path)
+    if not target.exists():
+        raise ToolError("SOURCE_NOT_FOUND", f"源 JSON 不存在：{target}", {"path": str(target)})
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ToolError(
+            "SOURCE_NOT_SEARCH_JSON",
+            f"源 JSON 无法解析：{target}",
+            {"path": str(target), "reason": type(exc).__name__},
+        ) from exc
+    if not isinstance(data, dict):
+        raise ToolError(
+            "SOURCE_NOT_SEARCH_JSON",
+            f"源 JSON 不是对象：{target}",
+            {"path": str(target)},
+        )
+    return data
+
+
+def read_search_source(path) -> tuple[dict, list[dict]]:
+    """读取搜索结果并校验 repositories 字段。"""
+    data = read_json_source(path)
+    repos = data.get("repositories")
+    if not isinstance(repos, list):
+        raise ToolError(
+            "SOURCE_NOT_SEARCH_JSON",
+            "源 JSON 不是搜索结果格式",
+            {"path": str(path), "expected_keys": ["keyword", "repositories"]},
+        )
+    return data, repos
+
+
 def make_result(
     tool: str,
     *,

@@ -1,25 +1,12 @@
-"""批量访问 GitHub 项目主页，提取详细介绍与可见元数据（Playwright + 本机 Chrome）。
+"""读取项目主页：About/语言/许可证/README/根目录（只取数，不调用模型）。"""
 
-能力实现层：不依赖 LangGraph，可独立 CLI 运行（需从项目根执行）：
-    python -m tools.repo_detail <搜索结果.json> --limit 3 -o details.json
+from __future__ import annotations
 
-按 V1 基本要求，访问 GitHub 一律通过 Playwright 控制本机 Chrome，
-不使用 HTTP 请求直接解析页面。单个项目失败不影响其余项目。
-"""
-
-import argparse
-import json
 import re
-import sys
 import time
-from pathlib import Path
 
-_ROOT = Path(__file__).resolve().parents[1]
-if str(_ROOT) not in sys.path:
-    sys.path.insert(0, str(_ROOT))
-
-import config  # noqa: E402  须早于第三方库：config 导入时完成代理环境初始化
-from tools.browser_access import (  # noqa: E402
+import config
+from tools.perception.web import (
     GITHUB_HOME,
     GitHubAccessBlocked,
     chrome_page,
@@ -91,7 +78,6 @@ def _clean_text(value: str, max_chars: int = 0) -> str:
 
 
 def _first_text(page, selectors: tuple[str, ...], max_chars: int = 0, max_len: int = 0) -> str:
-    """按候选顺序取第一个非空文本；GitHub 页面结构变动时逐项降级。"""
     for selector in selectors:
         try:
             locator = page.locator(selector)
@@ -106,7 +92,6 @@ def _first_text(page, selectors: tuple[str, ...], max_chars: int = 0, max_len: i
 
 
 def _all_texts(page, selectors: tuple[str, ...], limit: int, max_len: int = 80) -> list[str]:
-    """按候选顺序收集去重后的短文本（语言分布、根目录条目）。"""
     for selector in selectors:
         try:
             locator = page.locator(selector)
@@ -132,7 +117,6 @@ def _all_texts(page, selectors: tuple[str, ...], limit: int, max_len: int = 80) 
 
 
 def _parse_count(raw: str) -> int | None:
-    """GitHub 计数器：title 给精确值，可见文本可能是 12.3k 这样的缩写。"""
     match = re.search(r"([\d.]+)\s*([kKmM]?)", (raw or "").replace(",", ""))
     if not match:
         return None
@@ -163,9 +147,8 @@ def _counter(page, selectors: tuple[str, ...]) -> int | None:
     return None
 
 
-def fetch_repo_detail(page, url: str, max_chars: int = 0, timeout_ms: int = 0) -> dict:
-    """在已打开的页面上访问单个项目主页，返回结构化详情；失败时如实记录原因。"""
-    max_chars = max_chars or config.DETAIL_MAX_CHARS
+def read_repo(page, url: str, max_chars: int = 0, timeout_ms: int = 0) -> dict:
+    max_chars = max_chars or config.DETAIL_README_MAX_CHARS
     timeout_ms = timeout_ms or config.DETAIL_PAGE_TIMEOUT * 1000
     detail = _empty_detail()
     try:
@@ -199,14 +182,11 @@ def fetch_repo_detail(page, url: str, max_chars: int = 0, timeout_ms: int = 0) -
     return detail
 
 
-def fetch_repo_details(
+def read_repositories(
     repos: list[dict], headless: bool = False, max_chars: int = 0,
     timeout: int = 0, delay: float | None = None,
 ) -> list[dict]:
-    """复用单个 Chrome 实例顺序访问主页；项目间节流，被限流后不再访问后续项目。
-
-    返回与 repos 等长的详情列表，未访问的项目标记为 failed 并带上限流原因。
-    """
+    """复用单个 Chrome 实例顺序访问主页；被限流后不再访问后续项目。"""
     if not repos:
         return []
     timeout_ms = (timeout or config.DETAIL_PAGE_TIMEOUT) * 1000
@@ -215,7 +195,6 @@ def fetch_repo_details(
     seen = set()
     blocked_reason = ""
     with chrome_page(headless) as page:
-        # 先打开首页建立会话 cookie，再访问项目主页，Referer 链更接近真人浏览。
         try:
             goto_with_retry(page, GITHUB_HOME, retries=1)
             ensure_not_blocked(page)
@@ -228,7 +207,7 @@ def fetch_repo_details(
                 all_failed.append(item)
             return all_failed
         except Exception:
-            pass  # 首页只用于建立会话，失败不阻断项目页访问
+            pass
 
         for index, repo in enumerate(repos):
             if blocked_reason:
@@ -246,44 +225,10 @@ def fetch_repo_details(
                 continue
             seen.add(url)
             try:
-                details.append(fetch_repo_detail(page, url, max_chars, timeout_ms))
+                details.append(read_repo(page, url, max_chars, timeout_ms))
             except GitHubAccessBlocked as exc:
                 blocked = _empty_detail()
                 blocked["fetch_error"] = str(exc)[:300]
                 blocked_reason = blocked["fetch_error"]
                 details.append(blocked)
     return details
-
-
-def main() -> None:
-    sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="批量访问 GitHub 项目主页提取详情")
-    parser.add_argument("input", help="github_browser_search 产出的搜索结果 JSON")
-    parser.add_argument("--limit", type=int, default=0, help="只处理前 N 个项目（默认全部）")
-    parser.add_argument("--headless", action="store_true", help="无头模式运行 Chrome")
-    parser.add_argument("-o", "--output", help="详情列表保存为 JSON 文件")
-    args = parser.parse_args()
-
-    data = json.loads(Path(args.input).read_text(encoding="utf-8"))
-    repos = data.get("repositories", [])
-    if args.limit > 0:
-        repos = repos[: args.limit]
-    details = fetch_repo_details(repos, headless=args.headless)
-    for repo, detail in zip(repos, details):
-        print(
-            f"{repo.get('name', '?')}: {detail['fetch_status']} | README {len(detail['readme_excerpt'])} 字"
-            f" | 语言 {len(detail['languages'])} 项 | 目录 {len(detail['tree'])} 项"
-            f" | {detail['fetch_error']}"
-        )
-    if args.output:
-        merged = {
-            "keyword": data.get("keyword", ""),
-            "count": len(repos),
-            "repositories": [{**repo, "detail": detail} for repo, detail in zip(repos, details)],
-        }
-        Path(args.output).write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"合并详情已保存到 {args.output}（可直接传给 repo_analyzer / make_report / repo_download）")
-
-
-if __name__ == "__main__":
-    main()

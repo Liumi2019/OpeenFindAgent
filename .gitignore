@@ -1,7 +1,10 @@
 .venv/
 __pycache__/
 *.pyc
-output/
+
+# 仅根目录下的文件夹
+/output/
+
 .env
 
 # 离线评测快照需要随仓库分发（evals/offline.py 依赖），结果文件不入库

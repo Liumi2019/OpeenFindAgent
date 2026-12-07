@@ -16,8 +16,6 @@ CHECKPOINT_DB = OUTPUT_DIR / "checkpoints.sqlite"
 AGENT_MD_PATH = ROOT / "AGENT.md"
 AGENT_MD_MAX_CHARS = 500
 AGENT_MD_MAX_BYTES = 2048
-# V4 起 SKILL.md 不再自动注入 system prompt，仅作领域知识参考。
-SKILL_PATH = ROOT / "skills" / "github-finder" / "SKILL.md"
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 AGENT_MODEL = os.environ.get("AGENT_MODEL", "qwen3.5:9b")
@@ -25,7 +23,7 @@ AGENT_MODEL = os.environ.get("AGENT_MODEL", "qwen3.5:9b")
 # thinking 通道，默认 None 会被 langchain_ollama 丢弃导致空回答，false 则模型不再调用工具）；
 # default=交给模型默认行为；false=关闭（仅适用于不依赖工具链的场景）。
 MODEL_REASONING = os.environ.get("AGENT_MODEL_REASONING", "true").strip().lower()
-MAX_STEPS = int(os.environ.get("AGENT_MAX_STEPS", "25"))
+MAX_STEPS = int(os.environ.get("AGENT_MAX_STEPS", "125"))
 
 # V2：项目主页详情、五维度汇总与下载的可调参数（环境变量可覆盖）。
 DETAIL_MAX_CHARS = int(os.environ.get("AGENT_DETAIL_MAX_CHARS", "12000"))      # README 正文截断长度
@@ -69,9 +67,39 @@ BULK_VISIT_WARN_THRESHOLD = int(os.environ.get("AGENT_BULK_VISIT_WARN_THRESHOLD"
 AGENT_CONTEXT_WARN_CHARS = int(os.environ.get("AGENT_CONTEXT_WARN_CHARS", "60000"))  # messages 累计字符超此值记 context_pressure 事件（0=关闭）
 TOOL_RESULT_MAX_CHARS = int(os.environ.get("AGENT_TOOL_RESULT_MAX_CHARS", "8000"))   # 单个工具返回体上限，超出裁剪明细列表并标记 truncated
 
+# V7：工具、计划与代理运行时预算。工具数量本身不设硬上限（软预算见 domains/profile），
+# 这里只固化「排队顺序、重试次数、单步参数」等可靠性参数。
+SEARCH_DEFAULT_LIMIT = int(os.environ.get("AGENT_SEARCH_DEFAULT_LIMIT", "5"))
+SEARCH_MAX_LIMIT = int(os.environ.get("AGENT_SEARCH_MAX_LIMIT", "10"))
+DETAIL_README_MAX_CHARS = int(os.environ.get("AGENT_DETAIL_README_MAX_CHARS", "4000"))
+MAX_PLAN_STEPS = int(os.environ.get("AGENT_MAX_PLAN_STEPS", "5"))
+MAX_REWORK = int(os.environ.get("AGENT_MAX_REWORK", "1"))
+MAX_TOOL_RETRY = int(os.environ.get("AGENT_MAX_TOOL_RETRY", "1"))
+MAX_SEARCH_ATTEMPTS = int(os.environ.get("AGENT_MAX_SEARCH_ATTEMPTS", "1"))
+INTENT_MAX_ATTEMPTS = int(os.environ.get("AGENT_INTENT_MAX_ATTEMPTS", "2"))
+INTENT_MIN_CONFIDENCE = float(os.environ.get("AGENT_INTENT_MIN_CONFIDENCE", "0.5"))
+PLAN_MAX_ATTEMPTS = int(os.environ.get("AGENT_PLAN_MAX_ATTEMPTS", "2"))
+SITE_WHITELIST = ("github.com", "www.github.com", "api.github.com")
+
+# 上下文探测：context_length 取不到时的保守回退（tokens）。
+CONTEXT_FALLBACK_TOKENS = int(os.environ.get("AGENT_CONTEXT_FALLBACK_TOKENS", "8192"))
+CONTEXT_RESERVE_RATIO = float(os.environ.get("AGENT_CONTEXT_RESERVE_RATIO", "0.25"))
+CONTEXT_CHARS_PER_TOKEN = float(os.environ.get("AGENT_CONTEXT_CHARS_PER_TOKEN", "1.0"))
+
+# 下载确认词：只检查最后一条用户消息，否定词优先。
+DOWNLOAD_CONFIRM_WORDS = ("确认", "同意", "下载吧", "执行吧", "好的", "是的", "yes", "ok")
+DOWNLOAD_DENY_WORDS = ("不", "别", "取消", "先不", "不要", "暂不", "no")
+
+
+def child_env() -> dict:
+    """子进程环境副本（唯一读取 os.environ 的地方，其他模块经此获取）。"""
+    import os
+
+    return os.environ.copy()
+
 
 def create_session_dir(once: bool = False) -> Path:
-    """一次对话创建独立目录：output/<对话开始时间>[_once]/{temp,report}。"""
+    """一次对话创建独立目录：output/<对话开始时间>[_once]/{temp,report,downloads,archive}。"""
     OUTPUT_DIR.mkdir(exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     suffix = 1
@@ -84,6 +112,6 @@ def create_session_dir(once: bool = False) -> Path:
         if not session_dir.exists():
             break
         suffix += 1
-    (session_dir / "temp").mkdir(parents=True)
-    (session_dir / "report").mkdir()
+    for sub in ("temp", "report", "downloads", "archive"):
+        (session_dir / sub).mkdir(parents=True)
     return session_dir

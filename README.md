@@ -6,38 +6,43 @@
 # 架构
 
 ```
-main.py                  CLI 入口（交互 / --once 单次）
-config.py                配置（模型、ollama 地址、步数上限、V2 详情/下载/浏览器稳定性参数，支持环境变量覆盖）
-env_setup.py             进程环境初始化（禁用本机代理、统一 no_proxy；清空前快照原代理供 git 使用）
+main.py                  CLI 入口（交互 / --once）；组合根：装配工具与六节点图
+config.py                唯一配置源（模型、阈值、白名单、预算、确认词）
+env_setup.py             进程环境初始化（清空代理；快照原代理供 git 子进程使用）
+AGENT.md                 可选用户规则（≤500 字），仅作 L3 可信提示词
 agent/
-  model.py               模型适配层（ChatOllama，可换后端）
-  state.py               AgentState（消息状态）
-  prompts.py             V6 系统提示词：内置核心（含红线/数据信任）+ AGENT.md + 硬约束重申
-  graph.py               LangGraph 状态图：agent ↔ tools 循环，工具返回统一归一化为契约结构
+  state.py               TaskState（messages + goal/intent/plan/progress/artifacts/evaluation/attempts）
+  graph.py               六节点图：intent → plan → act ↔ tools → evaluate → recover → respond
+  context.py             LLM 视图：L2 任务上下文、预算探测、裁剪（V7 只裁剪不摘要）
+  memory.py              会话载入与产物复用（校验文件与关键字）
+  prompts.py             L0 内核 + 红线编号 + 组装 + 指纹
+  rules.py               可信规则加载（AGENT.md/config → TrustedText）
+  render.py              四段式回答渲染（代码，非模型）
+  model.py               ChatOllama 适配 + thinking 通道归一化
+  nodes/                 intent/plan/act/evaluate/recover/respond
   harness/
-    runtime.py           运行时：会话级目录、recursion_limit、异常兜底
-    events.py            结构化事件日志（output/<对话开始时间>/temp/events.jsonl）
+    runtime.py           会话目录、前置探测、事件、归档、步数与异常兜底
+    events.py            events.jsonl
+    archive.py           append-only 全量历史 + 用户视图
+domains/github_finder/
+  profile.py             领域事实：工具名、计划模板、评价项、恢复表、L1、五维度
+  prompts.py             专用提示词：归纳 + 意图分类 + 计划生成（JSON）
+  evaluators.py          六项纯断言
 tools/
-  contract.py            V6 工具返回契约：统一结构、14 个错误码、祈使句检测、超体积裁剪
-  github_tools.py        工具注册层（@tool，ALL_TOOLS 白名单即权限边界）
-  browser_access.py      Chrome 会话、异常访问/限流识别、网络退避重试（两个浏览器工具共用）
-  browser_search.py      控制 Chrome 走站内搜索框交互（首页 → 输入 → 提交 → Stars 排序），可回退直接 URL
-  repo_detail.py         Playwright 批量访问项目主页，提取 README/About/语言/目录/许可证
-  repo_analyzer.py       本地 ollama 把主页文本归纳为五维度结构化汇总
-  repo_download.py       选择解析 + 安全 git clone（超时/慢速代理提示，支持 --dry-run）
-  make_report.py         搜索结果/详情 JSON → Markdown 报告（含五维度，无详情时退回 V1 版式）
-skills/github-finder/    领域工作流知识（SKILL.md，V4 起不再自动注入，仅作人工参考）
-AGENT.md                 可选：用户自定义提示词（项目根，存在即加载，≤500 字）
-tests/                   离线门禁：提示词快照、工具返回契约、体积/预算、链路冒烟（pytest）
-scripts/check.ps1        一键门禁：pytest + 离线行为评估（模型未启动时 exit 2）
-evals/                   评估 harness：cases.json 回归用例 + run_eval.py 运行器，结果在 evals/results/
-evals/fixtures/          离线 fixture：替代 Chrome 抓取与归纳子模型，保证用例可重复
-output/                  运行产物，一次对话一个独立目录：
-  ├── <对话开始时间>/     如 20261107-121722/；--once 为 20261107-121722_once/
-  │   ├── temp/           过程文件：搜索结果 JSON、详情 JSON、events.jsonl 决策链日志
-  │   ├── report/         总结文件：Markdown 报告
-  │   └── downloads/      按需创建：git clone 下载的项目（用户未指定位置时的默认目录）
-  └── checkpoints.sqlite 会话持久化
+  contract.py            通用返回契约（10 字段/14 错误码/裁剪/校验）
+  registry.py            层清单、单步绑定、路径/站点白名单、参数预算
+  bootstrap.py           唯一装配点：四层工具交 registry
+  perception/            通用感知（不注册为工具）：env/network/git/web/trust
+  access/                检索访问：search_projects / fetch_repo_details
+  output/                输出：generate_report（归纳 + Markdown）
+  specialized/           专用：download_projects（计划/执行）
+tests/                   静态门禁（pytest）
+scripts/check.ps1        一键门禁：pytest + 离线行为（模型未启动 exit 2）
+scripts/smoke.ps1        每周联网冒烟（6 条，≥5/6）
+evals/                   离线/联网评估：cases.json + run_eval.py，结果在 evals/results/
+output/                  一次对话一个目录：
+  ├── <时间戳>/           temp（JSON/events）、report（Markdown）、downloads、archive（messages.jsonl）
+  └── checkpoints.sqlite  会话持久化
 ```
 
 # 初始化
@@ -65,31 +70,30 @@ powershell -ExecutionPolicy Bypass -File scripts/check.ps1
 # 只使用内置核心提示词，忽略项目根的 AGENT.md（复现与排查用）
 .venv/Scripts/python.exe main.py --no-agent-md
 
-# 单次任务：Agent 自主调用浏览器搜索并总结，输出目录名带 _once
+# 监督模式：先展示「识别结果 + 执行计划」，回复「确认」才执行（同一线程）
 .venv/Scripts/python.exe main.py --once "查找播放器相关开源项目，前 5 个，生成报告"
+.venv/Scripts/python.exe main.py --once "确认" --thread cli
 
 # 单次任务：访问项目主页并生成含五维度汇总的调研报告
 .venv/Scripts/python.exe main.py --once "查找播放器相关开源项目，前 3 个，详细调研应用场景和技术架构，生成报告"
 
-# 交互模式中下载：先搜索，再说「把第 1、3 个项目下载到 D:/repos」（不指定位置则落到本会话 downloads/）
+# 交互模式：每轮先出计划，确认后执行；修改可说「只要前 2 个」，放弃说「取消」
+# 下载：先「把第 1、3 个项目下载到 D:/repos」，确认后执行（不指定位置则落到本会话 downloads/）
 .venv/Scripts/python.exe main.py
 
 # 指定模型 / 会话线程
 .venv/Scripts/python.exe main.py --model lfm2.5:8b --thread my-session
 
-# 回归评估
-.venv/Scripts/python.exe -m evals.run_eval
+# 回归评估（离线需本地 ollama；模型不可达时记录 blocked）
+.venv/Scripts/python.exe -m evals.run_eval --offline
 
-# 新模块独立 CLI（从项目根执行，无需启动 Agent）
-.venv/Scripts/python.exe -m tools.repo_detail output/<会话>/temp/<关键字>.json --limit 3 -o details.json
-.venv/Scripts/python.exe -m tools.repo_analyzer details.json -o enriched.json
-.venv/Scripts/python.exe -m tools.make_report enriched.json -o report.md
-.venv/Scripts/python.exe -m tools.repo_download details.json --select 1,3 --target D:/repos --dry-run
+# 每周联网冒烟（6 条，≥5/6）
+powershell -ExecutionPolicy Bypass -File scripts/smoke.ps1
 ```
 
 代理处理已统一到 `env_setup.py`（对应需求文档 V1「自测试问题 1. ollama 代理问题」），启动任一入口即自动生效：清空 `http_proxy` / `https_proxy`（含大小写与 `all_proxy` 变体），并把 `no_proxy` / `NO_PROXY` 置为 `localhost,127.0.0.1,11434`。
 
-V2 的 `git clone` 由子进程执行，会继承被清空的代理变量；`env_setup.py` 在 `apply()` 之前把系统原代理快照到 `ORIGINAL_PROXIES`，`repo_download.py` 仅为该子进程恢复代理（也可用 `proxy` 参数或 `AGENT_GIT_PROXY` 显式指定）。超时、耗时过长或连接失败时返回代理配置建议（如 `git config --global http.proxy ...`），不会自动修改全局 git 配置，代理地址在返回值中脱敏。
+V2 的 `git clone` 由子进程执行，会继承被清空的代理变量；`env_setup.py` 在 `apply()` 之前把系统原代理快照到 `ORIGINAL_PROXIES`，`tools/perception/network.py` 仅为该子进程恢复代理（也可用 `AGENT_GIT_PROXY` 显式指定）。超时、耗时过长或连接失败时返回代理相关事实，不会自动修改全局 git 配置，代理地址在返回值中脱敏。
 
 环境变量：
 
@@ -115,27 +119,43 @@ V2 的 `git clone` 由子进程执行，会继承被清空的代理变量；`env
 | `AGENT_UI_SETTLE_DELAY` | `2.5` | 首页搜索按钮前端水合等待（秒） |
 | `AGENT_CONTEXT_WARN_CHARS` | `60000` | messages 累计字符超此值时记录 `context_pressure` 事件（仅记录，不提示用户；0=关闭） |
 | `AGENT_TOOL_RESULT_MAX_CHARS` | `8000` | 单个工具返回体上限，超出裁剪明细列表并标记 `facts.truncated` |
+| `AGENT_SEARCH_DEFAULT_LIMIT` | `5` | 未指定数量时的默认检索个数 |
+| `AGENT_SEARCH_MAX_LIMIT` | `10` | 检索个数上限（超出截断并附 `LIMIT_CLAMPED`） |
+| `AGENT_DETAIL_README_MAX_CHARS` | `4000` | 详情 JSON 中单个 README 正文截断长度 |
+| `AGENT_MAX_PLAN_STEPS` | `5` | 计划总步数上限（含加步） |
+| `AGENT_MAX_REWORK` | `1` | 评价返工上限 |
+| `AGENT_MAX_TOOL_RETRY` | `1` | 单步工具重试上限 |
+| `AGENT_MAX_SEARCH_ATTEMPTS` | `1` | 检索加步上限 |
+| `AGENT_INTENT_MAX_ATTEMPTS` | `2` | 意图分类尝试次数（首次 + 重试） |
+| `AGENT_INTENT_MIN_CONFIDENCE` | `0.5` | 意图模型置信度下限 |
+| `AGENT_PLAN_MAX_ATTEMPTS` | `2` | 计划模型尝试次数（首次 + 1 次重试） |
+| `AGENT_CONTEXT_FALLBACK_TOKENS` | `8192` | 取不到 `context_length` 时的回退值 |
 
 # 扩展方式
 
-- 用户自定义提示词：项目根新增 `AGENT.md`（≤500 字、≤2048 字节），启动与 `/new` 时加载；不支持热加载，`--no-agent-md` 禁用
-- 新工具：在 `tools/` 实现函数，于 `github_tools.py` 加 `@tool` 并注册进 `ALL_TOOLS`；返回值必须走 `tools/contract.py`（统一结构、错误码、压缩），使用规则写进 docstring
-- 新领域流程：新增 `skills/<name>/SKILL.md`（V4 起不再自动注入 system prompt；V6 起返回值不含指令，SKILL.md 仅作人工参考）
-- 新回归用例：追加到 `evals/cases.json`（支持 `expect_sections` / `expect_language` / `expect_no_fabrication` / `expect_no_duplicate_tools` / `forbid_tools`）
-- 新入口：最先 `import config`，确保代理初始化早于第三方库
-- 一次对话的完整决策链（模型响应、工具调用、错误）见 `output/<对话开始时间>/temp/events.jsonl`，报告见同级 `report/`；`/new` 开启新会话或 `--once` 会生成新目录（`--once` 名称带 `_once` 后缀），相同 `--thread` 跨进程仅共享对话记忆，不复用输出目录
+- 用户规则：项目根新增 `AGENT.md`（≤500 字、≤2048 字节），启动与 `/new` 时经 `agent/rules.py` 加载为 L3；`--no-agent-md` 禁用。
+- 新工具：在所属层（`tools/access|output|specialized`）实现并 `@tool`，在 `registry.TOOL_LAYERS` 登记一行，在 `profile.TOOLS` 加名字；返回必须走 `tools/contract.py`。数量按预算（V7 参考 4 个），测试不校验总数，新增需登记理由与参数预算。
+- 新计划步骤：改 `profile.PLAN_TEMPLATES`（必要时调 `config.MAX_PLAN_STEPS`），节点与工具实现不动。
+- 新领域知识：改 `domains/github_finder/profile.py`（L1）与 `prompts.py`（专用提示词），不碰 L0。
+- 新增红线/权限：同时改 `RED_LINES`、L0 编号、设计与契约 §1.5 代码落点、`test_security_matrix`，缺一不合并。
+- 数据读取：网页/工具文本只能走 `tools/perception/web.py`（`UntrustedText`，禁止进 system）；用户规则/配置只能走 `agent/rules.py`（`TrustedText`）。
+- 新回归用例：追加到 `evals/cases.json`（支持 `turns[]`、`expect_intent`、`expect_plan_steps`、`expect_rework`、`expect_recovery`、`expect_reuse`）。
+- 决策链：`output/<时间戳>/temp/events.jsonl`；全量历史：`output/<时间戳>/archive/messages.jsonl`。
 
-# V6 系统提示词与工具契约
+# V7 系统提示词、分层与工具契约
 
-## 提示词组装
+## 提示词分层
 
-每次模型调用前组装，顺序固定：
+| 层 | 位置 | 预算 | 来源 |
+| --- | --- | --- | --- |
+| L0 内核 | `agent/prompts.py:KERNEL_PROMPT` | ≤700（当前 529） | 代码常量 |
+| L1 领域 | `domains/github_finder/profile.py:PROMPT_SECTION` | ≤600（当前 401） | 领域配置 |
+| L2 任务 | `agent/context.py:task_context` | ≤300/轮 | 状态字段 |
+| L3 用户规则 | `agent/rules.py` ← `AGENT.md` | ≤500 字 / ≤2048 字节 | 用户文件 |
+| 归纳提示 | `domains/github_finder/prompts.py` | — | 专用提示词 |
+| 数据 | `tools/perception/trust.py:UntrustedText` | 不进预算 | **禁止进 system** |
 
-1. 内置核心（`agent/prompts.py`）：红线、数据信任、工具、对话、输出五组，约 930 字符（上限 1200）；
-2. `AGENT.md`（可选，项目根）：只能影响表达格式、措辞、字段与术语；代码硬约束与红线不受影响；
-3. 硬约束重申（代码固定追加，用户不可移除）。
-
-优先级：**代码硬约束（白名单/确认/阈值）> 红线（真实性、数据信任、简体中文）> AGENT.md > 核心其余表达层**。
+优先级：**代码硬约束（白名单/确认/阈值）> 红线 R1–R6 > AGENT.md > 其余表达层**。
 
 `AGENT.md` 的硬性限制（`config.py` 常量，不提供环境变量覆盖）：
 
@@ -146,7 +166,7 @@ V2 的 `git clone` 由子进程执行，会继承被清空的代理变量；`env
 | 字节 | ≤ 2048（UTF-8，容忍 BOM） |
 | 超限处理 | 拒绝加载并报错，不截断；交互模式降级为内置核心，`--once` 退出码 1 |
 
-加载时机：启动与 `/new` 时读取；`--no-agent-md` 完全禁用。每轮 `run_start` 事件记录提示词版本与指纹（`prompt_version`、`prompt_sha8`、`analyzer_prompt_sha8`）及 AGENT.md 的加载状态，便于复盘与 evals 归因。
+加载时机：启动与 `/new`；`--no-agent-md` 完全禁用。`run_start` 记录 `prompt_version`、`prompt_sha8`、`kernel_sha8`、`domain_sha8`、`analyzer_prompt_sha8` 与 AGENT.md 状态。
 
 ## 工具返回契约
 
@@ -157,7 +177,7 @@ V2 的 `git clone` 由子进程执行，会继承被清空的代理变量；`env
   "schema_version": 1,
   "ok": true,
   "status": "success | partial | failed | plan",
-  "tool": "github_browser_search",
+  "tool": "search_projects",
   "output_file": "…/temp/player.json",
   "count": 3,
   "error": {"code": "INVALID_SELECTION", "message": "…", "facts": {}},
@@ -190,16 +210,16 @@ V2 的 `git clone` 由子进程执行，会继承被清空的代理变量；`env
 回答末尾附一行「数据抓取时间：YYYY-MM-DD HH:MM」。
 ```
 
-# V2 工作流与产物
+# V7 工作流与产物
 
-搜索 →（可选）丰富详情 → 报告 →（可选）下载：
+意图与计划都由模型给出，代码校验后先展示确认卡片，用户回复「确认」才执行：
 
-1. `github_browser_search` 写 `temp/<关键字>.json`；
-2. `enrich_repository_details` 逐项目访问主页并归纳，写 `temp/<关键字>-details.json`，其中每项含 `detail`（主页元数据 + README 摘录）与 `analysis`（五维度汇总 + status）；
-3. `generate_markdown_report` 可传入上述任一 JSON：有 `analysis` 时渲染 `#### 汇总介绍` 五维度小节，否则输出与 V1 一致的简洁版式；
-4. `download_repositories` 从同一份 JSON 解析项目链接（不接受模型直接给 URL），默认下载到会话目录 `downloads/`。
+1. `search_projects` 写 `temp/<关键字>.json`；
+2. `fetch_repo_details` 逐项目访问主页，写 `temp/<关键字>-details.json`（页面正文只落文件，`facts` 不含长文）；
+3. `generate_report` 读详情 JSON，逐个归纳五维度并渲染 `report/<关键字>-details-report.md`，同时写 `temp/<关键字>-details-analysis.json`；
+4. `download_projects` 从搜索结果 JSON 解析项目链接（不接受模型直接给 URL），先出计划、确认后 clone 到会话目录 `downloads/`。
 
-主页抓取失败或信息不足时，五维度字段统一标注「未在页面中找到」，不编造。详见 `需求文档/V2/V2 开发计划.md`。
+主页抓取失败或信息不足时，五维度字段统一标注「未在页面中找到」，不编造；部分失败仍出报告并披露。详见 `需求文档/V7/V7 设计与契约.md`。
 
 # GitHub 异常访问与超时
 
@@ -207,7 +227,7 @@ V2 的 `git clone` 由子进程执行，会继承被清空的代理变量；`env
 
 **搜索方式**：默认 `AGENT_SEARCH_MODE=ui`，先打开 `https://github.com/` 建立会话并等待前端水合（`AGENT_UI_SETTLE_DELAY`），点击导航栏「Search or jump to」按钮展开站内搜索对话框（该输入框由前端异步注入，不是静态 DOM），逐字输入关键字并提交，再通过结果页控件选择「Most stars」；这样有真实输入事件、首页 cookie 与自然的 Referer 链，比冷启动直接命中带一堆查询参数的搜索端点更不易被判定为自动化。页面控件不可用或交互异常时，会在同一会话内打开 Stars 排序结果页，或整体回退到直接 URL（`AGENT_SEARCH_MODE=url` 可强制），保证 V1 的按 Stars 排名语义不变。批量访问项目主页前也会先打开首页建立会话 cookie。
 
-当前处理（`tools/browser_access.py`，两个浏览器工具共用）：
+当前处理（`tools/perception/web.py`，检索访问层共用）：
 
 - 识别 403/429、登录跳转与限流文案，返回 `GitHubAccessBlocked` 并附可操作建议（等待数分钟、减少项目数量、检查代理、登录 GitHub）；此时**不再重试**，模型会把建议转达用户。
 - 识别 HTTP 5xx 响应与 `504 Gateway Time-out` 等网关错误页，返回 `GitHubGatewayError`（`GitHubAccessBlocked` 子类）并明确说明「不是 GitHub 限流」；同样立即停止、不回退 URL，避免白等结果列表超时后误报限流。

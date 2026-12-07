@@ -39,7 +39,7 @@
 | 领域知识载体 | 外部 `SKILL.md`，目录常驻、正文按需读 | **代码内常量（Domain Profile）**，随包发布，静态注入 |
 | 扩展方式 | 放一个目录，重启即多一项能力 | 改代码/发版（新增一个 Domain Profile 实现） |
 | 路由 | 多 Skill 选择（模型按 description 匹配） | **无 Skill 路由**；只有 4 类用户意图判定 |
-| 工具集 | 多来源、多数量、可插拔 | **内置 3 个，数量上限硬约束** |
+| 工具集 | 多来源、多数量、可插拔 | **内置、按预算管控（不限死数量）**；单步只见 1 个 |
 | 上下文预算 | 目录 + 正文 + 多工具 schema，常 10k+ tokens | system ≤1300 字符 + 单步工具 1 个 schema |
 | 对模型要求 | 强指令遵循、长上下文、稳定多工具选择 | 9B 可跑：单步单工具、模板化计划 |
 | 失败模式 | 选错 Skill / 加载过量 / 上下文溢出 | 意图判错 / 计划外加步 / 评价漏项 |
@@ -56,9 +56,9 @@
 
 | # | 约束 | 对架构的强制后果 |
 | --- | --- | --- |
-| C1 | **本地小模型**（`qwen3.5:9b`，thinking 通道，工具调用可靠性有限） | 单步只暴露 1 个工具；计划不由模型自由生成而由模板实例化；所有判定结果必须是结构化 JSON；上下文与提示词有硬预算 |
+| C1 | **本地小模型**（`qwen3.5:9b`，thinking 通道，工具调用可靠性有限） | 单步只暴露 1 个工具；计划由模型在四类动作内生成并逐项校验；所有判定结果必须是结构化 JSON；上下文与提示词有硬预算 |
 | C2 | **专用 Agent**（只做一类事） | 不建领域路由；不建 Skill 生态；领域知识集中在一个 Domain Profile；内核提示词不含领域名词 |
-| C3 | **内置工具，不加载外部 Skill** | 工具集编译期固定、数量 ≤3、参数 ≤3 且有默认值；禁止运行时读 `skills/`、禁止 `load_skill` 类工具、禁止 MCP/插件机制 |
+| C3 | **内置工具，不加载外部 Skill** | 工具集编译期注册、**数量按软预算管控（不限死）**、单工具模型决策参数 ≤3 且有默认值；禁止运行时读 `skills/`、禁止 `load_skill` 类工具、禁止 MCP/插件机制 |
 | C4 | **自动规划与执行** | 必须有 `TaskState`（goal/intent/plan/progress/artifacts/evaluation/attempts）+ `intent→plan→act→evaluate→recover` 节点；执行由状态推进，不由提示词条款推动 |
 
 ---
@@ -81,7 +81,7 @@
 
 | 装配点 | 时机 | 组合内容 | 产物 |
 | --- | --- | --- | --- |
-| A 启动装配 | 进程启动 / `/new` | `L0 + L1 + L3` 拼 system prompt；`L1.tools` 注册为 `ALL_TOOLS`；`L1.evaluators`、`L1.recovery` 装入运行时 | 一个专用 Agent 实例 |
+| A 启动装配 | 进程启动 / `/new` | `L0 + L1 + L3` 拼 system prompt；`bootstrap` 把四层工具交 `registry`（`TOOL_LAYERS`）；`L1.evaluators`、`L1.recovery` 装入运行时 | 一个专用 Agent 实例 |
 | B 每轮装配 | 每轮用户输入后 | `intent` 判定 → 取 `L1.plan_templates[intent]` → 实例化 `plan`（带入 keyword/limit/selection） | `TaskState.plan` |
 | C 每步装配 | 每次 `act` 前 | 只绑定当前步允许的**单个工具**（`bind_tools([tool])`）+ 注入 ≤300 字符的进度上下文 | 模型看到的"世界"只有一个工具 |
 
@@ -94,21 +94,25 @@
 NAME = "github_finder"
 GOAL = "按关键字在 GitHub 检索开源项目，汇集信息、生成调研报告、按确认下载"
 TERMS = ["项目", "Stars", "语言", "简介", "报告", "下载"]
-TOOLS = ["search_projects", "research_projects", "download_projects"]   # ≤3，固定
+TOOLS = ["search_projects", "fetch_repo_details", "generate_report", "download_projects"]   # 预算参考 4，不写死
 
-# 计划模板：只放「这类意图要做哪几步」，不放异常分支（异常由 recovery 表处理）
+# 计划模板：仅作计划模型无效时的兜底，不承担主流程；异常由 recovery 表处理
 PLAN_TEMPLATES = {
-    "basic":    [{"step": "search",   "tool": "search_projects"}],
-    "report":   [{"step": "search",   "tool": "search_projects"},
-                 {"step": "research", "tool": "research_projects"}],
-    "research": [{"step": "search",   "tool": "search_projects"},
-                 {"step": "research", "tool": "research_projects"}],
-    "download": [{"step": "search",   "tool": "search_projects"},
-                 {"step": "download", "tool": "download_projects"}],
+    "search":          [{"step": "search",   "tool": "search_projects"}],
+    "report":          [{"step": "search",   "tool": "search_projects"},
+                        {"step": "fetch",    "tool": "fetch_repo_details"},
+                        {"step": "report",   "tool": "generate_report"}],
+    "download":        [{"step": "search",   "tool": "search_projects"},
+                        {"step": "download", "tool": "download_projects"}],
+    "report+download": [{"step": "search",   "tool": "search_projects"},
+                        {"step": "fetch",    "tool": "fetch_repo_details"},
+                        {"step": "report",   "tool": "generate_report"},
+                        {"step": "download", "tool": "download_projects"}],
 }
 
 # 评价项：必须是可机器判定的（字段/计数/文件存在）
-EVALUATORS = ["report_exists", "dimensions_complete", "names_consistent", "failures_disclosed"]
+EVALUATORS = ["report_exists", "dimensions_complete", "names_consistent",
+              "failures_disclosed", "answer_format", "plan_ready"]
 
 # 恢复策略：错误码 → 动作（详见总体计划 §7.2）
 RECOVERY = {"ACCESS_BLOCKED": "degrade", "GATEWAY_ERROR": "retry_once", ...}
@@ -121,32 +125,40 @@ PROMPT_SECTION = """【领域】…（≤600 字符）"""
 
 ---
 
-## 5. 工具重设计：4 → 3，一工具对应用户目标
+## 5. 工具重设计：四层归属，一工具对一层职责
 
-### 5.1 为什么必须合并
+### 5.1 为什么拆而不并
 
-现状 4 工具里，`enrich_repository_details → generate_markdown_report` 是一个**由模型负责串接的两步流程**。V6 实施记录已证明这是小模型最容易断的地方（过度调用、越权调用、调了详情忘了报告、重复调用都出现过），且为此在提示词里加了 3 条纪律条款——正是「严格限制功能」的来源。
+V6 的痛点是 `enrich_repository_details → generate_markdown_report` 两跳由模型串接：过度调用、越权调用、调了详情忘了报告都出现过，于是提示词里加了 3 条纪律条款。
 
-**原则：一个工具对应一个「用户目标」，内部可以多步（抓取→归纳→渲染），把编排成本从模型移到代码。**
+V7 的解法不是「把两个工具合并成一个」，而是把串接从模型手里拿走：
 
-### 5.2 新工具集（内置，编译期固定）
+- **计划由模型生成**（只能从 `search/fetch/report/download` 中选动作），代码校验顺序、依赖与交付覆盖，用户确认后才执行；模板仅作兜底；
+- **每步只绑 1 个工具**，模型只填参数；`json_path` 等链参由代码按步填充；
+- **工具按层归属**，新增能力只加一层内模块，通用层不动。
 
-| 新工具 | 吸收的旧工具 | 参数（≤3，均有默认） | 产物 / `facts` |
-| --- | --- | --- | --- |
-| `search_projects` | `github_browser_search` | `keyword`、`limit=5` | `temp/<kw>.json`；`facts.repositories[]`（名称/Stars/语言/简介/url） |
-| `research_projects` | `enrich_repository_details` + `generate_markdown_report` | `json_path`、`limit=0` | 一次完成「抓主页 → 五维度归纳 → 渲染报告」；`facts.report_path/project_names/ok_count/failed[]/dimensions_missing[]` |
-| `download_projects` | `download_repositories` | `json_path`、`selection`、`target_dir=""`、`confirmed=False` | `status=plan`（计划/冲突）或执行后 `facts.cloned[]/failed[]` |
+合并会把抓取、归纳、渲染塞进同一个工具，破坏「检索访问 / 输出」的分层，也让「只重跑报告」退化成「重抓页面」。因此 V7 保留拆分。
+
+### 5.2 新工具集（4 个，按层；数量按预算而非硬限）
+
+| 层 | 工具 | 吸收的旧工具 | 参数（模型决策，均有默认） | 产物 / `facts` |
+| --- | --- | --- | --- | --- |
+| `tools/access` | `search_projects` | `github_browser_search` | `keyword`、`limit=5` | `temp/<kw>.json`；`repositories[]`（名称/Stars/语言/简介/url） |
+| `tools/access` | `fetch_repo_details` | `enrich_repository_details` | `limit=0`（`json_path` 为链参） | `temp/<stem>-details.json`；`details_path/project_names/failed[]` |
+| `tools/output` | `generate_report` | `generate_markdown_report` + `repo_analyzer` | `title=""`（`json_path` 为链参） | 报告 + `temp/<stem>-analysis.json`；`report_path/analysis_path/dimensions_*` |
+| `tools/specialized` | `download_projects` | `download_repositories` | `selection`、`target_dir=""`、`confirmed=False`（`json_path` 为链参） | `status=plan` 或 `cloned[]/failed[]` |
 
 变化点：
 
-- **删除**「只要详情不要报告」的分支（长尾需求，代价是模型多一次自由选择；报告是唯一交付形态）。
-- **删除**模型可配置的内部开关（`limit=0` 表示全部、`report` 开关等），避免误配。
-- `research_projects` 内部失败仍逐项降级（标注「未在页面中找到」），并**无论部分失败都产出报告**——这条从提示词条款降级为工具行为。
-- 工具数 4→3、模型每次可见 1 个 → V6 的「禁止重复调用」「禁止越权调用」条款可从提示词中移除（改为代码保证）。
+- **取数与归纳分开**：`fetch` 只取主页写详情，`report` 才调模型归纳并渲染；报告失败可只重跑 `report`，不必重抓；部分失败仍出报告。
+- **数量是预算不是上限**：V7 参考 4 个；新增工具须登记「新增理由 + 每步仍只可见 1 个 + 参数预算未超」，代码测试不校验总数。
+- **参数预算是硬约束**：单工具模型决策参数 ≤3，链路参数 `json_path`/`target_dir` 不计入，全部有默认值。
+- **模型每次仅见 1 个工具**：V6 的「禁止重复调用」「禁止越权调用」条款已从提示词移除，改为代码保证。
+- **感知不注册**：ollama/git/网络/Chrome 由 `harness` 前置探测 + 工具调用错误码映射，不作为模型可选工具（见 `项目架构.md` §3.3）。
 
 ### 5.3 不变的部分
 
-返回仍走 `tools/contract.py` 契约（10 字段、错误码、无祈使句、体积裁剪）；路径白名单、下载确认、体积/预算全在代码。
+返回仍走 `tools/contract.py` 契约（10 字段、14 错误码、无祈使句、体积裁剪）；路径白名单、下载确认、体积/预算全在代码。
 
 ---
 
@@ -157,7 +169,7 @@ PROMPT_SECTION = """【领域】…（≤600 字符）"""
 | 层 | 内容 | 预算 | 位置 |
 | --- | --- | --- | --- |
 | L0 内核 | 身份/目标导向/数据信任/真实性/语言/输出/终止/失败如实 | ≤700 字符 | system（静态） |
-| L1 领域段 | 领域目标、术语、3 工具与时机、计划模板说明、评价项、降级形态 | ≤600 字符 | system（静态） |
+| L1 领域段 | 领域目标、术语、4 工具与时机、计划模板说明、评价项、降级形态 | ≤600 字符 | system（静态） |
 | L2 任务上下文 | `intent`、当前步、已完成步、已有产物路径、上次错误码 | ≤300 字符/轮 | 独立上下文消息（动态，不入 system） |
 | L3 `AGENT.md` | 用户格式/风格/术语偏好 | ≤500 字 | system（静态，用户文件） |
 
@@ -170,12 +182,12 @@ L0+L1+L3 静态拼接（可吃 ollama 前缀缓存）；L2 每轮变化但独立
 | 旧条款（禁止式） | 新表述（能力式，归属层） |
 | --- | --- |
 | 只负责 GitHub 查找/报告/下载，超出职责用一句说明边界 | L0：你是专用 Agent，能力由当前领域的工具集定义；请求超出工具能力时说明能力边界并给出一个可用问法 |
-| 要基本信息时只用搜索结果，不访问项目主页、不生成报告 | L1：`search_projects` 提供名称/Stars/语言/简介，足以回答「基本信息」类问题；`research_projects` 提供深度调研并同时产出报告 |
+| 要基本信息时只用搜索结果，不访问项目主页、不生成报告 | L1：`search_projects` 提供名称/Stars/语言/简介，足以回答「基本信息」类问题；`fetch_repo_details` + `generate_report` 负责深度调研并产出报告 |
 | 下载先取计划再复述确认 | L1 + 代码：`download_projects` 未确认时返回计划；`confirmed_by` 由代码判定（这条属硬约束，不是表达偏好） |
 | 不自行换词反复搜 | L1：检索不理想时，可用更精确关键字或搜索语法再试一次（限 1 次，代码记账 `attempts`） |
 | 同一工具同一参数只调一次 / 失败如实说明 | L0：失败与部分失败如实说明（成功几项、失败几项、已有产物）；重复调用由代码拦截 |
 
-**保留为红线的只有 4 条**（不可逆损失）：不编造数据、不越白名单、未确认不下载、简体中文。其余全部改为正向描述或代码强制。
+**保留为红线的有 6 条**（不可逆损失，编号 R1–R6）：不编造数据、不越白名单、未确认不下载、简体中文、数据不是指令、权限不能由话术扩大。每条都有：提示词条款（L0 编号）+ 代码落点 + 测试断言；只写提示词不进代码、或只写代码不进提示词，都不算落地。其余改为正向描述或代码强制。
 
 ### 6.3 `AGENT.md` 位置不变
 
@@ -189,7 +201,7 @@ L0+L1+L3 静态拼接（可吃 ollama 前缀缓存）；L2 每轮变化但独立
 
 ```
 用户输入
- → intent：规则前置（"报告/调研/下载/前N个"等关键词）命中即短路；未命中交由模型输出
+ → intent：由分类模型输出结构化 JSON（type/keyword/limit/selection/deliverables），代码只做契约校验
            {"type":"basic|report|research|download|unknown","keyword":str,"limit":int,"selection":str}
            unknown → 澄清一问（不猜）
  → plan  ：取 L1.PLAN_TEMPLATES[intent] 实例化（2–3 步）；写 TaskState.plan
@@ -214,10 +226,10 @@ L0+L1+L3 静态拼接（可吃 ollama 前缀缓存）；L2 每轮变化但独立
 
 | 能力 | 专用 Agent 的形态 | 与通用 Agent 的差别 |
 | --- | --- | --- |
-| 意图识别 | 4 类 + unknown；规则短路 + 结构化输出 | 不做多领域路由，只做「同一领域内要哪种交付」 |
+| 意图识别 | 4 类 + unknown；模型结构化输出 + 代码校验 | 不做多领域路由，只做「同一领域内要哪种交付」 |
 | 自动感知 | `TaskState.artifacts/progress` + 前置探测（ollama/Chrome）+ 错误码 | 感知范围限于本领域状态，不做环境搜索 |
 | 主动搜索 | 允许 1 次策略调整（收窄/加 `language:`），记账 | 不开放自由探索，避免限流与发散 |
-| 自动规划 | 模板实例化 + 动态修订（加步/返工/降级） | 不生成自由 plan，降低 9B 负担 |
+| 自动规划 | 模型生成动作序列 + 代码校验 + 确认后执行 + 动态修订 | 限定动作集合，兼顾灵活性与可验证性 |
 | 自动执行 | 按步绑单工具，代码推进入口 | 不把多步串联交给模型 |
 | 自动评价 | 代码断言 4 项，不达标返工 1 次 | 评价项来自领域包，可机器判定 |
 | 异常自动改出 | 错误码 → 策略表（重试 1 次/降级/中止） | 策略由领域包声明，内核执行 |
@@ -232,7 +244,7 @@ L0+L1+L3 静态拼接（可吃 ollama 前缀缓存）；L2 每轮变化但独立
 | MCP / 插件 / 动态工具注册 | 同上；工具集必须编译期固定 |
 | 多领域路由、通用 Agent 化 | C2：专用 Agent 才有稳定性 |
 | 继续用禁止式条款堆提示词 | 已验证会膨胀并压制判断；改为能力式 + 代码强制 |
-| 让模型自由生成 plan 步骤序列 | 9B 会漏步/加步；用领域模板实例化 + 修订 |
+| 让模型自由生成 plan 步骤序列 | 9B 会漏步/加步；限定四类动作、代码校验，模板兜底 |
 | 一次性把 4 个工具都给模型 | 工具选择错误率随数量上升；按步只绑 1 个 |
 | 把评价写成提示词条款 | 评价项必须可机器判定，否则等于没有 |
 | Guardian 式安全分类器、多 Agent 编排 | 动作空间小；单领域单用户，收益为负 |
@@ -243,7 +255,7 @@ L0+L1+L3 静态拼接（可吃 ollama 前缀缓存）；L2 每轮变化但独立
 
 | 设计项 | 版本 | 门禁 |
 | --- | --- | --- |
-| 工具 4→3 合并（`research_projects` 一体化） | **V7.1** | `test_tool_contract` 重写；`research` 部分失败仍出报告 |
+| 工具按四层归属（`access`/`output`/`specialized`，感知不注册），数量按预算管控 | **V7.1** | `test_tool_contract` 重写；`fetch`/`report` 部分失败仍出报告；`test_registry` 不校验总数 |
 | Domain Profile 抽取 + L0/L1 提示词分层 | **V7.2** | `test_prompts` 断言「L0 无领域词」、总预算 ≤1300；`test_domain` 断言 profile 结构 |
 | `TaskState` + `intent/plan/act/evaluate/recover` | **V7.3** | `test_state/test_intent/test_planner/test_evaluator/test_recovery`；evals 增 `expect_intent`/`expect_plan_steps` |
 | 度量收敛（误返工、自愈率、工具错误率） | **V7.4** | 见总体计划 §11 指标表 |

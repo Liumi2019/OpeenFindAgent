@@ -36,6 +36,34 @@ def get_model(model: str | None = None) -> ChatOllama:
     )
 
 
+def get_intent_model(model: str | None = None) -> ChatOllama:
+    """意图分类专用：关闭 thinking、强制 JSON、限制输出长度。
+
+    thinking 模型会把输出预算耗在推理上，导致 JSON 被截断；分类任务不需要工具，
+    关掉 think 通道后可稳定直出 JSON。
+    """
+    return ChatOllama(
+        model=model or config.AGENT_MODEL,
+        base_url=config.OLLAMA_HOST,
+        temperature=0,
+        reasoning=False,
+        format="json",
+        num_predict=256,
+    )
+
+
+def get_plan_model(model: str | None = None) -> ChatOllama:
+    """计划生成专用：与意图同样的稳定性配置，输出预算留出多步计划。"""
+    return ChatOllama(
+        model=model or config.AGENT_MODEL,
+        base_url=config.OLLAMA_HOST,
+        temperature=0,
+        reasoning=False,
+        format="json",
+        num_predict=512,
+    )
+
+
 def normalize_reply(content, reasoning: str | None = None) -> str:
     """把回复收敛为纯文本：回退 reasoning_content、剥离 <think> 标签。
 
