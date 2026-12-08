@@ -23,7 +23,9 @@ agent/
   harness/
     runtime.py           会话目录、前置探测、事件、归档、步数与异常兜底
     events.py            events.jsonl
-    archive.py           append-only 全量历史 + 用户视图
+    archive.py           append-only 全量历史 + 用户视图（按轮追加）
+    trace.py             调用追踪：提示词/响应按 turn + call 落盘
+    llm_view.py          LLM 视图：用户轮次 → 轮内 1.1 调用（默认关闭）
 domains/github_finder/
   profile.py             领域事实：工具名、计划模板、评价项、恢复表、L1、五维度
   prompts.py             专用提示词：归纳 + 意图分类 + 计划生成（JSON）
@@ -41,7 +43,8 @@ scripts/check.ps1        一键门禁：pytest + 离线行为（模型未启动 
 scripts/smoke.ps1        每周联网冒烟（6 条，≥5/6）
 evals/                   离线/联网评估：cases.json + run_eval.py，结果在 evals/results/
 output/                  一次对话一个目录：
-  ├── <时间戳>/           temp（JSON/events）、report（Markdown）、downloads、archive（messages.jsonl）
+  ├── <时间戳>/           temp（JSON/events）、report（Markdown）、downloads、
+  │                       archive（messages.jsonl / user_view.md / llm_view.md，均只追加）
   └── checkpoints.sqlite  会话持久化
 ```
 
@@ -130,6 +133,7 @@ V2 的 `git clone` 由子进程执行，会继承被清空的代理变量；`env
 | `AGENT_INTENT_MIN_CONFIDENCE` | `0.5` | 意图模型置信度下限 |
 | `AGENT_PLAN_MAX_ATTEMPTS` | `2` | 计划模型尝试次数（首次 + 1 次重试） |
 | `AGENT_CONTEXT_FALLBACK_TOKENS` | `8192` | 取不到 `context_length` 时的回退值 |
+| `AGENT_LLM_VIEW_PERSIST` | `0` | 是否落盘 LLM 视图（`archive/llm_view.md`，每次模型调用一节、含完整请求，重复多、体积增长快）；`1/true/yes/on` 开启。全量历史与用户视图始终落盘 |
 
 # 扩展方式
 
@@ -140,7 +144,7 @@ V2 的 `git clone` 由子进程执行，会继承被清空的代理变量；`env
 - 新增红线/权限：同时改 `RED_LINES`、L0 编号、设计与契约 §1.5 代码落点、`test_security_matrix`，缺一不合并。
 - 数据读取：网页/工具文本只能走 `tools/perception/web.py`（`UntrustedText`，禁止进 system）；用户规则/配置只能走 `agent/rules.py`（`TrustedText`）。
 - 新回归用例：追加到 `evals/cases.json`（支持 `turns[]`、`expect_intent`、`expect_plan_steps`、`expect_rework`、`expect_recovery`、`expect_reuse`）。
-- 决策链：`output/<时间戳>/temp/events.jsonl`；全量历史：`output/<时间戳>/archive/messages.jsonl`。
+- 决策链：`output/<时间戳>/temp/events.jsonl`；全量历史：`output/<时间戳>/archive/messages.jsonl`；用户视图：`archive/user_view.md`（按轮追加）；LLM 视图：`archive/llm_view.md`（开启后每调用一节）。
 
 # V7 系统提示词、分层与工具契约
 

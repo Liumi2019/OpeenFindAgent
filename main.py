@@ -10,14 +10,14 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 from agent.graph import build_graph
 from agent.harness.runtime import AgentHarness
-from agent.model import get_intent_model, get_model, get_plan_model
+from agent.model import TracedModel, get_intent_model, get_model, get_plan_model
 from agent.prompts import build_system_prompt, count_chars, prompt_meta
 from agent.rules import AgentMdError, load_rules
 from domains.github_finder import profile
 from tools.bootstrap import REGISTRY
 
 
-def _prompt_from_agent_md(use_agent_md: bool) -> tuple[str, dict]:
+def _prompt_from_agent_md(use_agent_md: bool) -> tuple[str, dict, str]:
     try:
         rules, info = load_rules(use_agent_md)
     except AgentMdError:
@@ -30,7 +30,17 @@ def _prompt_from_agent_md(use_agent_md: bool) -> tuple[str, dict]:
         "agent_md_path": str(info.path) if info.loaded else "",
         **prompt_meta(profile, rules),
     }
-    return str(prompt), meta
+    rules_text = "\n".join(str(rule) for rule in rules if str(rule).strip())
+    return str(prompt), meta, rules_text
+
+
+def _rules_meta(meta: dict) -> dict:
+    return {
+        "path": meta.get("agent_md_path", ""),
+        "sha8": meta.get("agent_md_sha8", ""),
+        "chars": meta.get("agent_md_chars", 0),
+        "loaded": bool(meta.get("agent_md_loaded")),
+    }
 
 
 def _print_prompt_status(prompt: str, meta: dict) -> None:
@@ -45,7 +55,7 @@ def _print_prompt_status(prompt: str, meta: dict) -> None:
         print("AGENT.md: 未加载")
 
 
-def _fallback_prompt(message: str, once: bool) -> tuple[str, dict]:
+def _fallback_prompt(message: str, once: bool) -> tuple[str, dict, str]:
     print(f"AGENT.md 校验失败: {message}", file=sys.stderr)
     if once:
         sys.exit(1)
@@ -101,17 +111,22 @@ def main() -> None:
 
     use_agent_md = not args.no_agent_md
     try:
-        system_prompt, prompt_meta_info = _prompt_from_agent_md(use_agent_md)
+        system_prompt, prompt_meta_info, rules_text = _prompt_from_agent_md(use_agent_md)
     except AgentMdError as exc:
-        system_prompt, prompt_meta_info = _fallback_prompt(str(exc), once=bool(args.once))
+        system_prompt, prompt_meta_info, rules_text = _fallback_prompt(str(exc), once=bool(args.once))
 
     config.OUTPUT_DIR.mkdir(exist_ok=True)
-    model = get_model(args.model)
-    intent_model = get_intent_model(args.model)
-    plan_model = get_plan_model(args.model)
+    # 用途标签用于 LLM 视图分节标题；工具链的归纳调用单独标记为 analyze。
+    model = TracedModel(get_model(args.model), "act")
+    intent_model = TracedModel(get_intent_model(args.model), "intent")
+    plan_model = TracedModel(get_plan_model(args.model), "plan")
+    tool_model = TracedModel(get_model(args.model), "analyze")
     with SqliteSaver.from_conn_string(str(config.CHECKPOINT_DB)) as saver:
         graph = build_graph(model, REGISTRY, saver, system_prompt, profile, intent_model=intent_model, plan_model=plan_model)
-        harness = AgentHarness(graph, model=model, prompt_meta=prompt_meta_info)
+        harness = AgentHarness(
+            graph, model=model, prompt_meta=prompt_meta_info, tool_model=tool_model,
+            rules_text=rules_text, rules_meta=_rules_meta(prompt_meta_info),
+        )
         thread_id = args.thread or "cli"
 
         if args.once:
@@ -140,13 +155,14 @@ def main() -> None:
                 break
             if user_input == "/new":
                 try:
-                    system_prompt, prompt_meta_info = _prompt_from_agent_md(use_agent_md)
+                    system_prompt, prompt_meta_info, rules_text = _prompt_from_agent_md(use_agent_md)
                 except AgentMdError as exc:
-                    system_prompt, prompt_meta_info = _fallback_prompt(str(exc), once=False)
+                    system_prompt, prompt_meta_info, rules_text = _fallback_prompt(str(exc), once=False)
                 harness.set_graph(
                     build_graph(model, REGISTRY, saver, system_prompt, profile, intent_model=intent_model, plan_model=plan_model),
                     prompt_meta_info,
                 )
+                harness.set_rules(rules_text, _rules_meta(prompt_meta_info))
                 thread_id = uuid.uuid4().hex[:8]
                 output_dir = harness.new_session()
                 print(f"新会话线程: {thread_id}")

@@ -86,6 +86,13 @@ CONTEXT_FALLBACK_TOKENS = int(os.environ.get("AGENT_CONTEXT_FALLBACK_TOKENS", "8
 CONTEXT_RESERVE_RATIO = float(os.environ.get("AGENT_CONTEXT_RESERVE_RATIO", "0.25"))
 CONTEXT_CHARS_PER_TOKEN = float(os.environ.get("AGENT_CONTEXT_CHARS_PER_TOKEN", "1.0"))
 
+# V8：消息三段式落盘。LLM 视图每次调用都含完整历史、重复内容多，默认关闭；
+# 全量历史与用户视图始终落盘，不受本开关影响。
+LLM_VIEW_PERSIST = os.environ.get("AGENT_LLM_VIEW_PERSIST", "0").strip().lower() in (
+    "1", "true", "yes", "on",
+)
+LLM_VIEW_PERSIST = True
+
 # 下载确认词：只检查最后一条用户消息，否定词优先。
 DOWNLOAD_CONFIRM_WORDS = ("确认", "同意", "下载吧", "执行吧", "好的", "是的", "yes", "ok")
 DOWNLOAD_DENY_WORDS = ("不", "别", "取消", "先不", "不要", "暂不", "no")

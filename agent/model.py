@@ -27,6 +27,56 @@ def _reasoning_flag() -> bool | None:
     return raw in ("1", "true", "yes", "on")
 
 
+_TRACE_SINK = None
+
+
+def bind_trace(sink) -> None:
+    """会话级绑定 LLM 视图写入器（None 表示不记录）。"""
+    global _TRACE_SINK
+    _TRACE_SINK = sink
+
+
+def unbind_trace() -> None:
+    global _TRACE_SINK
+    _TRACE_SINK = None
+
+
+class TracedModel:
+    """模型包装：透传属性，在 invoke 前后把请求/响应交给调用追踪器。
+
+    只做记录，不改变调用结果；`bind_tools` 返回同样带用途标签的包装，
+    以便捕获本次绑定的工具 schema。写入器由 harness 按会话绑定。
+    """
+
+    def __init__(self, model, purpose: str = "act"):
+        self._model = model
+        self.purpose = purpose
+        self.tools: list = []
+
+    @property
+    def model(self):
+        return getattr(self._model, "model", "")
+
+    def bind_tools(self, tools, **kwargs):
+        bound = TracedModel(self._model, self.purpose)
+        bound.tools = list(tools or [])
+        return bound
+
+    def invoke(self, messages, *args, **kwargs):
+        sink = _TRACE_SINK
+        if sink is not None:
+            sink.record_request(self.purpose, messages, self.tools)
+        reply = self._model.invoke(messages, *args, **kwargs)
+        if sink is not None:
+            sink.record_response(self.purpose, reply)
+        return reply
+
+    def __getattr__(self, name):
+        if name == "_model":
+            raise AttributeError(name)
+        return getattr(self._model, name)
+
+
 def get_model(model: str | None = None) -> ChatOllama:
     return ChatOllama(
         model=model or config.AGENT_MODEL,
